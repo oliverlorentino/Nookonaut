@@ -1,0 +1,14 @@
+.build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcuserdatad/
+.env
+*.pem
+*.mobileprovision
+.venv/
+__pycache__/
+*.xcresult
+*.ipa
+*.xcarchive/
+.DS_Store

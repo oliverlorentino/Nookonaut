@@ -1,0 +1,24 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ classes = {};
+ objectVersion = 77;
+ objects = {
+ 000000000000000000000001 = {isa = PBXProject; attributes = {LastUpgradeCheck = 1600; }; buildConfigurationList = 000000000000000000000009; developmentRegion = zh_CN; knownRegions = (zh_CN,en,Base); mainGroup = 000000000000000000000002; preferredProjectObjectVersion = 77; productRefGroup = 000000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (000000000000000000000005,); };
+ 000000000000000000000002 = {isa = PBXGroup; children = (000000000000000000000004,000000000000000000000003,); sourceTree = "<group>"; };
+ 000000000000000000000003 = {isa = PBXGroup; children = (000000000000000000000006,); name = Products; sourceTree = "<group>"; };
+ 000000000000000000000004 = {isa = PBXFileSystemSynchronizedRootGroup; path = Nook; sourceTree = "<group>"; };
+ 000000000000000000000005 = {isa = PBXNativeTarget; buildConfigurationList = 00000000000000000000000A; buildPhases = (000000000000000000000007,000000000000000000000008,00000000000000000000000F,); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (000000000000000000000004,); name = Nook; productName = Nook; productReference = 000000000000000000000006; productType = "com.apple.product-type.application"; };
+ 000000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nook.app; sourceTree = BUILT_PRODUCTS_DIR; };
+ 000000000000000000000007 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+ 000000000000000000000008 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+ 00000000000000000000000F = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+ 000000000000000000000009 = {isa = XCConfigurationList; buildConfigurations = (00000000000000000000000B,00000000000000000000000C,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+ 00000000000000000000000A = {isa = XCConfigurationList; buildConfigurations = (00000000000000000000000D,00000000000000000000000E,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+ 00000000000000000000000B = {isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0; CLANG_ENABLE_MODULES = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; }; name = Debug; };
+ 00000000000000000000000C = {isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0; CLANG_ENABLE_MODULES = YES; SWIFT_COMPILATION_MODE = wholemodule; }; name = Release; };
+ 00000000000000000000000D = {isa = XCBuildConfiguration; buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = org.nookonaut.nook01; PRODUCT_NAME = Nook; TARGETED_DEVICE_FAMILY = 1; INFOPLIST_FILE = Config/Info.plist; CODE_SIGN_STYLE = Automatic; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; }; name = Debug; };
+ 00000000000000000000000E = {isa = XCBuildConfiguration; buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = org.nookonaut.nook01; PRODUCT_NAME = Nook; TARGETED_DEVICE_FAMILY = 1; INFOPLIST_FILE = Config/Info.plist; CODE_SIGN_STYLE = Automatic; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; }; name = Release; };
+ };
+ rootObject = 000000000000000000000001;
+}
