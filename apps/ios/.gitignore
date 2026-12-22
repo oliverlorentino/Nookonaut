@@ -12,3 +12,6 @@ __pycache__/
 *.ipa
 *.xcarchive/
 .DS_Store
+
+dist/
+swift-tests.xml
