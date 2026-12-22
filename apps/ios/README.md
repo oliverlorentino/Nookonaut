@@ -22,6 +22,8 @@ Get-FileHash -Algorithm SHA256 -Path .\Nookonaut-*.ipa
 
 IPA 文件名包含应用版本、运行编号、重试次数和构建提交短哈希。PR 默认为测试合并提交。构建号来自 GitHub 的运行编号，重试同一运行不改变构建号。Swift 的 xUnit 报告默认保留 14 天，Actions IPA 保留 30 天，受仓库限制。发布新版本时先更新 `Config/Info.plist` 的 CFBundleShortVersionString，再为对应的已审核提交打匹配的版本标签。仅推送版本标签的草稿任务有写权限，日常测试不需要配置 Secrets。
 
+构建默认在 GitHub 托管的 Intel Mac 上运行，真机产物固定检查 ARM64。若该运行器排队过长，可在 Settings → Secrets and variables → Actions → Variables 将仓库变量 `IOS_MACOS_RUNNER` 设为 `macos-15` 切换到 Apple Silicon 主机，再重新运行。
+
 ## 先看效果
 
 用 Xcode 16 或更新版本打开 `apps/ios/Nook.xcodeproj`，选 Nook 和一台 iPhone 模拟器，按 ⌘R。无需第三方 Swift 依赖、模型密钥或传感器权限。离线时轻点脸部可切换表情。右上角打开设置，主界面和设置页均有红色停止键。
