@@ -2,6 +2,8 @@
 
 [首页](../README.md) · [系统架构](architecture.md) · [验收计划](validation.md)
 
+[iPhone 客户端与 Windows 联调说明](../apps/ios/README.md) · [网关协议](../apps/ios/Gateway.md)
+
 **目标**：在同一台横装的 iPhone 12 Pro 上完成视觉采集、声音输入输出、触摸停止和表情展示。Windows 负责日常编辑和运行后端。手机前台运行原生 Swift 应用，签名和安装路径必须先用真机验证。
 
 ## 构建、签名和安装分别验证

@@ -80,3 +80,62 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(p.select(captured: 5.2, now: 5.2))
     }
 }
+
+extension CoreTests {
+    func testBargeInAndDelayedSpeak() {
+        var d = Dialogue()
+        _ = d.hear("努克，检查车前", utterance: UUID(), final: true, at: 2)
+        let old = d.turn
+        d.interrupt(at: 19)
+        XCTAssertFalse(d.accepts(old, at: 19))
+        XCTAssertEqual(d.hear("看沙发", utterance: UUID(), final: true, at: 20), .request("看沙发"))
+        XCTAssertNotEqual(old, d.turn)
+        XCTAssertEqual(d.hear("努克，停！", utterance: UUID(), final: false, at: 21), .stop)
+        XCTAssertNil(d.turn)
+    }
+
+    func testMovementInhibitors() {
+        let ok = Guardrails(online: true, active: true, microphone: true, viewReady: true, state: "ready")
+        XCTAssertTrue(ok.canMove)
+        for flag in [\Guardrails.online, \.active, \.microphone, \.viewReady, \.cool, \.pending, \.inSettings] {
+            var modified = ok
+            modified[keyPath: flag].toggle()
+            XCTAssertFalse(modified.canMove)
+        }
+        for state in ["stationary", "unknown", "fault", "blocked"] {
+            var modified = ok
+            modified.state = state
+            XCTAssertFalse(modified.canMove)
+        }
+    }
+
+    func testPrivacyFailsClosed() {
+        var status = Packet(type: "status", session: UUID())
+        let defaults = Privacy()
+        XCTAssertFalse(defaults.permits(status))
+        status.memory = false
+        status.cloud = false
+        status.recording = false
+        XCTAssertTrue(defaults.permits(status))
+        status.cloud = true
+        XCTAssertFalse(defaults.permits(status))
+        let cloudOnly = Privacy(cloud: true)
+        XCTAssertTrue(cloudOnly.permits(status))
+        status.memory = true
+        XCTAssertFalse(cloudOnly.permits(status))
+        status.recording = true
+        XCTAssertFalse(Privacy(cloud: true, memory: true).permits(status))
+    }
+
+    func testFrameRoundTrip() throws {
+        let geometry = Packet.Geometry(world: UUID(), tracking: "normal", pose: Array(repeating: 0, count: 16),
+            intrinsics: Array(repeating: 1, count: 9), width: 1920, height: 1080,
+            depthWidth: 1, depthHeight: 1, meters: Data([0,0,128,63]), confidence: Data([2]))
+        let p = Packet(type: "frame", session: UUID(), turn: UUID(), lens: .world, captured: 1,
+                       data: Data([255,216,255,217]), geometry: geometry)
+        let read = try JSONDecoder().decode(Packet.self, from: JSONEncoder().encode(p))
+        XCTAssertEqual(read.geometry?.meters, geometry.meters)
+        XCTAssertEqual(read.geometry?.world, geometry.world)
+        XCTAssertEqual(read.lens, .world)
+    }
+}

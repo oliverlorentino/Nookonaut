@@ -55,7 +55,9 @@ final class Robot: ObservableObject {
     private var now: Double { ProcessInfo.processInfo.systemUptime }
     private var cool: Bool { thermal == "normal" || thermal == "fair" }
     var pending: Bool { stopLatch.pending != nil }
-    var viewReady: Bool { lens != .off && now - lastFrame < 0.6 && (tracking == "front" || tracking == "normal") }
+    var viewReady: Bool {
+        lens != .off && now - lastFrame < 0.6 && (tracking == "front" || tracking == "normal")
+    }
     private var guardrails: Guardrails {
         Guardrails(online: online, active: active, microphone: mic, viewReady: viewReady,
                    cool: cool, pending: pending, state: state, inSettings: settings)
@@ -97,7 +99,7 @@ final class Robot: ObservableObject {
             guard let self else { return }
             self.mic = ok
             self.audioError = message ?? ""
-            if !ok { self.stop() }
+            if !ok && self.online { self.stop() }
         }
         voice.finished = { [weak self] in
             guard let self else { return }
@@ -192,7 +194,7 @@ final class Robot: ObservableObject {
         case .serious: thermal = "serious"
         default: thermal = "critical"
         }
-        if !cool && (camera != nil || moving) {
+        if !cool && (camera != nil || (moving && !pending)) {
             stop()
             releaseCamera()
             cameraError = "过热暂停，请降温后重新开启相机"
@@ -204,9 +206,10 @@ final class Robot: ObservableObject {
         updateVitals()
         if mic && !voice.listening { interruptAudio() }
         if camera != nil && now - lastFrame > 2 { cameraFailed("未收到新画面，请重试") }
-        if dialogue.overdue(at: now) {
+        if dialogue.overdue(at: now) && !endOnFinish {
             stop()
             caption = "回复超时，任务已取消"
+            previewUntil = now + 3
         }
         if dialogue.turn == nil && !voice.speaking && now > previewUntil {
             mood = dialogue.isAwake(at: now) ? .listening :
@@ -273,7 +276,10 @@ final class Robot: ObservableObject {
                 linking = false
                 retry = 1
                 error = ""
-                if !motion && !pending && camera == nil { serverStopped = true; startCamera() }
+                if !motion && !pending && camera == nil {
+                    serverStopped = true
+                    startCamera()
+                }
             }
             guard online else { return }
             lastResponse = now
@@ -296,7 +302,7 @@ final class Robot: ObservableObject {
             if changeAfterStop || (camera == nil && cameraError.isEmpty) { startCamera() }
             return
         }
-        guard active, !pending, dialogue.accepts(p.turn, at: now) else { return }
+        guard active, !pending, !endOnFinish, dialogue.accepts(p.turn, at: now) else { return }
         switch p.type {
         case "expression.set":
             if let emotion = p.mood, emotion != .speaking, !voice.speaking { mood = emotion }
@@ -336,6 +342,12 @@ final class Robot: ObservableObject {
             if cleaned.isEmpty || playback.contains(cleaned) { return }
             if !final && cleaned.count < 2 { return }
             voice.silence()
+            if moving { stop(); return }
+            if let turn = dialogue.turn, online {
+                gateway.send(Packet(type: "cancel", session: gateway.session, turn: turn))
+            }
+            clearMedia()
+            endOnFinish = false
             dialogue.interrupt(at: now)
             mood = .listening
             afterSpeech = 0
@@ -404,7 +416,7 @@ final class Robot: ObservableObject {
 
     func stop() {
         cancelTurn()
-        if mic { voice.discardInput() }
+        if active && mic { voice.discardInput() }
         guard endpoint != nil, online || pending || moving else { return }
         if !pending { _ = stopLatch.request() }
         UserDefaults.standard.set(true, forKey: "unconfirmed")
@@ -458,7 +470,7 @@ final class Robot: ObservableObject {
         UserDefaults.standard.set(next.rawValue, forKey: "camera")
         cameraError = ""
         changeAfterStop = true
-        if next == .off { releaseCamera() }
+        if next == .off || !online { releaseCamera() }
         if endpoint != nil { stop() }
         else { startCamera() }
     }

@@ -15,7 +15,8 @@ struct Observation {
 final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
                     AVCaptureDataOutputSynchronizerDelegate, ARSessionDelegate {
     let world = UUID()
-    private let queue = DispatchQueue(label: "org.nookonaut.camera", qos: .userInitiated)
+    private static let captureQueue = DispatchQueue(label: "org.nookonaut.camera", qos: .userInitiated)
+    private var queue: DispatchQueue { Self.captureQueue }
     private let context = CIContext(options: [.cacheIntermediates: false])
     private var front: AVCaptureSession?
     private var ar: ARSession?

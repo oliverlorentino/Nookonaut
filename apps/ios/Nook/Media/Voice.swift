@@ -36,7 +36,6 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
     private var rotation: Task<Void, Never>?
     private var id = UUID()
     private var partial = ""
-    private var failures = 0
     private var tapped = false
     private var lastStart: TimeInterval = 0
     var heard: (String, UUID, Bool) -> Void = { _, _, _ in }
@@ -49,6 +48,7 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
     override init() {
         super.init()
         speaker.delegate = self
+        speaker.usesApplicationAudioSession = true
     }
 
     static func permission() async -> Bool {
@@ -83,7 +83,6 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
             tapped = true
             engine.prepare()
             try engine.start()
-            failures = 0
             begin()
         } catch {
             shutdown()
@@ -133,7 +132,6 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
             Task { @MainActor in
                 guard let self, self.id == current else { return }
                 if let text, !text.isEmpty {
-                    self.failures = 0
                     self.partial = text
                     self.heard(text, current, false)
                     guard current == self.id else { return }
@@ -146,7 +144,6 @@ final class Voice: NSObject, AVSpeechSynthesizerDelegate {
                 if final || failed {
                     if failed && self.partial.isEmpty &&
                         ProcessInfo.processInfo.systemUptime - self.lastStart < 3 {
-                        self.failures += 1
                         self.shutdown()
                         self.availability(false, "本机识别暂不可用，请在设置中重试")
                     } else {

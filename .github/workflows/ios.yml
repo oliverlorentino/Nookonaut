@@ -1,7 +1,7 @@
 name: iOS
 on:
   push:
-    branches: [main, codex/nook-ios]
+    branches: [main]
     paths: ['apps/ios/**', '.github/workflows/ios.yml']
   pull_request:
     paths: ['apps/ios/**', '.github/workflows/ios.yml']
@@ -9,11 +9,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ios-${{ github.head_ref || github.ref_name }}
+  group: ios-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 20
     defaults:
       run:

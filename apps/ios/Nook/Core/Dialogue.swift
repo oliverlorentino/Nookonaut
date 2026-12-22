@@ -19,7 +19,7 @@ struct Dialogue {
     private var stoppedUtterance: UUID?
     private(set) var turn: UUID?
     private var replyDeadline: TimeInterval = 0
-    private let names = ["努克", "努客", "纽克", "路克", "nook"]
+    private let names = ["努克", "努客", "纽克", "nook"]
     private let stops = ["停", "停下", "停车", "停住", "停止", "别动", "不要动", "别走", "别去了", "别再走了", "stop"]
 
     static func clean(_ text: String) -> String {
@@ -29,7 +29,9 @@ struct Dialogue {
 
     func containsStop(_ text: String) -> Bool {
         let value = Self.clean(text)
-        return stops.contains { value == $0 || ($0.count > 1 && value.contains($0)) }
+        return value.hasSuffix("停") || stops.contains {
+            value == $0 || ($0.count > 1 && value.contains($0))
+        }
     }
 
     func isAwake(at time: TimeInterval) -> Bool { time < listenUntil }
@@ -54,7 +56,10 @@ struct Dialogue {
         return .request(text)
     }
 
-    mutating func interrupt(at time: TimeInterval) { listenUntil = time + 12 }
+    mutating func interrupt(at time: TimeInterval) {
+        turn = nil
+        listenUntil = time + 12
+    }
 
     mutating func finish(at time: TimeInterval) {
         guard turn != nil else { return }
