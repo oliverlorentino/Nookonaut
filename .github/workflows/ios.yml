@@ -31,12 +31,13 @@ jobs:
       - name: Swift core tests
         run: |
           swift --version
-          swift test --xunit-output swift-tests.xml
+          swift test --parallel --xunit-output swift-tests.xml
       - name: Preserve test report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: apps/ios/swift-tests.xml
+          if-no-files-found: error
           name: swift-tests-${{ github.run_attempt }}
           retention-days: 14
       - name: Gateway and packaging tests
