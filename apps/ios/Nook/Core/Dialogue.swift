@@ -48,11 +48,13 @@ struct Dialogue {
         let name = names.first(where: { value.hasPrefix($0) })
         guard name != nil || isAwake(at: now) else { return .ignored }
         listenUntil = now + 12
-        if name == value { return .wake }
+        if name == value { turn = nil; return .wake }
         turn = UUID()
         replyDeadline = now + 30
         return .request(text)
     }
+
+    mutating func interrupt(at time: TimeInterval) { listenUntil = time + 12 }
 
     mutating func finish(at time: TimeInterval) {
         guard turn != nil else { return }
