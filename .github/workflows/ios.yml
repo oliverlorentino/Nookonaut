@@ -71,8 +71,9 @@ jobs:
             -destination 'generic/platform=iOS' -derivedDataPath DerivedData \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" CODE_SIGNING_ALLOWED=NO build
           binary=DerivedData/Build/Products/Release-iphoneos/Nook.app/Nook
-          xcrun lipo -verify_arch arm64 "$binary"
-          xcrun vtool -show-build "$binary" | grep -E 'platform +IOS$'
+          xcrun lipo "$binary" -verify_arch arm64
+          xcrun vtool -show-build "$binary" | tee "$RUNNER_TEMP/nook-platform.txt"
+          grep -Ei 'platform[[:space:]]+ios[[:space:]]*$' "$RUNNER_TEMP/nook-platform.txt"
       - name: Build simulator app
         run: |
           xcodebuild -quiet -project Nook.xcodeproj -scheme Nook -configuration Debug \
