@@ -5,6 +5,7 @@ struct SettingsPanel: View {
     @State private var address = ""
     @State private var key = ""
     @State private var issue = ""
+    @State private var confirmReset = false
     @State private var requesting = false
     @Environment(\.openURL) private var openURL
 
@@ -40,15 +41,25 @@ struct SettingsPanel: View {
             if !robot.error.isEmpty { Text(robot.error).foregroundStyle(.orange) }
             TextField("wss://nook.local:9443", text: $address)
                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-            SecureField("设备密钥", text: $key)
+            SecureField("一次性配对码", text: $key)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("保存并连接") {
-                if robot.pair(address, key: key) {
+            Button(requesting ? "请稍候…" : "配对并连接") {
+                requesting = true
+                Task {
+                    let ok = await robot.pair(address, key: key)
+                    issue = ok ? "" : "配对失败，请检查网关地址、局域网权限、证书和配对码"
                     key = ""
-                    issue = ""
-                } else { issue = "请检查 WSS 地址及密钥，或检查钥匙串是否可用" }
-            }.disabled(robot.pending || robot.moving || key.isEmpty || address.isEmpty)
+                    requesting = false
+                }
+            }.disabled(requesting || robot.pending || robot.moving || key.isEmpty || address.isEmpty)
             if !issue.isEmpty { Text(issue).foregroundStyle(.orange) }
+            if robot.pending && !robot.online {
+                Button("已现场切断底盘电源，重置配对", role: .destructive) { confirmReset = true }
+                    .confirmationDialog("仅在底盘已经物理断电时移除离线配对。此操作不会向底盘发送停车指令。",
+                                        isPresented: $confirmReset, titleVisibility: .visible) {
+                        Button("已物理断电，清除配对", role: .destructive, action: robot.localPowerRemoved)
+                    }
+            }
             if robot.endpoint != nil {
                 Button("移除此设备的配对", role: .destructive, action: robot.forget)
                     .disabled(robot.pending || robot.moving)

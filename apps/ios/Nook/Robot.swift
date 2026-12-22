@@ -114,7 +114,7 @@ final class Robot: ObservableObject {
         UIDevice.current.isBatteryMonitoringEnabled = true
         updateVitals()
         if wantMic { voice.start() }
-        if endpoint == nil { startCamera() }
+        if endpoint == nil || (online && serverStopped) { startCamera() }
         tick()
     }
 
@@ -134,15 +134,25 @@ final class Robot: ObservableObject {
         }
     }
 
-    func pair(_ address: String, key: String) -> Bool {
+    func pair(_ address: String, key: String) async -> Bool {
         guard !moving, !pending,
-              let next = Endpoint(address, token: key, simulator: Pairing.simulator),
+              let code = Endpoint(address, token: key, simulator: Pairing.simulator),
+              let next = await gateway.exchange(code), !moving, !pending,
               Pairing.store(next) else { return false }
         disconnect()
         privacy = Privacy()
         endpoint = next
         tick()
         return true
+    }
+
+    func localPowerRemoved() {
+        guard pending, !online else { return }
+        disconnect()
+        moving = false
+        stopLatch = StopLatch()
+        UserDefaults.standard.set(false, forKey: "unconfirmed")
+        forget()
     }
 
     func forget() {
@@ -263,7 +273,7 @@ final class Robot: ObservableObject {
                 linking = false
                 retry = 1
                 error = ""
-                if !motion && !pending && camera == nil { startCamera() }
+                if !motion && !pending && camera == nil { serverStopped = true; startCamera() }
             }
             guard online else { return }
             lastResponse = now
@@ -283,7 +293,7 @@ final class Robot: ObservableObject {
             UserDefaults.standard.set(false, forKey: "unconfirmed")
             moving = false
             serverStopped = true
-            if changeAfterStop { startCamera() }
+            if changeAfterStop || (camera == nil && cameraError.isEmpty) { startCamera() }
             return
         }
         guard active, !pending, dialogue.accepts(p.turn, at: now) else { return }
@@ -395,7 +405,7 @@ final class Robot: ObservableObject {
     func stop() {
         cancelTurn()
         if mic { voice.discardInput() }
-        guard endpoint != nil else { return }
+        guard endpoint != nil, online || pending || moving else { return }
         if !pending { _ = stopLatch.request() }
         UserDefaults.standard.set(true, forKey: "unconfirmed")
         if online { sendStop() }

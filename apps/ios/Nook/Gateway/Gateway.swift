@@ -69,6 +69,33 @@ final class Gateway {
     var receive: (Packet) -> Void = { _ in }
     var dropped: () -> Void = {}
 
+    func exchange(_ code: Endpoint) async -> Endpoint? {
+        struct Reply: Decodable { let token: String }
+        var request = URLRequest(url: code.url)
+        request.setValue("Bearer " + code.token, forHTTPHeaderField: "Authorization")
+        request.setValue("pair", forHTTPHeaderField: "X-Nook-Channel")
+        let socket = transport.webSocketTask(with: request)
+        socket.maximumMessageSize = 1024
+        socket.resume()
+        let deadline = Task {
+            try? await Task.sleep(for: .seconds(10))
+            if !Task.isCancelled { socket.cancel(with: .goingAway, reason: nil) }
+        }
+        defer {
+            deadline.cancel()
+            socket.cancel(with: .normalClosure, reason: nil)
+        }
+        guard let message = try? await socket.receive() else { return nil }
+        let bytes: Data
+        switch message {
+        case .data(let data): bytes = data
+        case .string(let text): bytes = Data(text.utf8)
+        @unknown default: return nil
+        }
+        guard let reply = try? JSONDecoder().decode(Reply.self, from: bytes) else { return nil }
+        return Endpoint(code.url.absoluteString, token: reply.token, simulator: Pairing.simulator)
+    }
+
     func connect(_ endpoint: Endpoint) {
         close()
         var request = URLRequest(url: endpoint.url)

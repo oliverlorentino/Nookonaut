@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 20
     defaults:
       run:
@@ -27,3 +27,11 @@ jobs:
         run: xcodebuild -quiet -project Nook.xcodeproj -scheme Nook -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build
       - name: Build for iPhone without signing
         run: xcodebuild -quiet -project Nook.xcodeproj -scheme Nook -configuration Release -destination 'generic/platform=iOS' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test local gateway and run app in simulator
+        run: |
+          python3 -m pip install -r Tools/requirements.txt
+          python3 Tools/demo_gateway.py --self-test
+          bash Tools/simulator.sh

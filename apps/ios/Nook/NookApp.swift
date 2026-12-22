@@ -14,6 +14,9 @@ struct NookApp: App {
                     if new == .active { robot.activate() }
                     else { robot.suspend() }
                 }
+                #if DEBUG && targetEnvironment(simulator)
+                .task { await robot.runSimulatorCheck() }
+                #endif
                 .task {
                     while !Task.isCancelled {
                         robot.tick()
