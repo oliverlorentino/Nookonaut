@@ -39,6 +39,10 @@ struct Packet: Codable {
     var data: Data?
     var geometry: Geometry?
     var duration: Double?
+    var state: String?
+    var cloud: Bool?
+    var memory: Bool?
+    var recording: Bool?
 
     struct Geometry: Codable {
         let world: UUID
