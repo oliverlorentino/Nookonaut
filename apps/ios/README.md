@@ -6,7 +6,7 @@
 
 ## 从 GitHub 下载未签名 IPA
 
-进入 [Actions → iOS](https://github.com/oliverlorentino/Nookonaut/actions/workflows/ios.yml)，登录 GitHub，选中对应提交且检查通过的运行。在 Summary 点以 `Nookonaut-` 开头、以 `-unsigned.ipa` 结束的文件。下载后保留 IPA 原文件。在 Windows 上可用 PowerShell 核对文件的 SHA-256 与运行摘要一致。
+进入 [Actions → iOS](https://github.com/oliverlorentino/Nookonaut/actions/workflows/ios.yml)，登录 GitHub，选中 main 上通过检查的构建或已发布标签对应的构建。PR 检查只提供测试报告。在 Summary 点以 `Nookonaut-` 开头、以 `-unsigned.ipa` 结束的文件。下载后保留 IPA 原文件。在 Windows 上可用 PowerShell 核对文件的 SHA-256 与运行摘要一致。
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -Path .\Nookonaut-*.ipa
@@ -16,11 +16,12 @@ Get-FileHash -Algorithm SHA256 -Path .\Nookonaut-*.ipa
 
 | 事件 | 产物 |
 | --- | --- |
-| 修改 iOS 工程或工作流的 PR、合入 main | 运行 Swift 单测、模拟网关自测与打包测试，在 macOS 编译 iPhone Release 和模拟器 Debug，启动模拟器验证配对、问答、停车。全部成功后上传 IPA |
-| Actions → iOS → Run workflow | 选择分支手动重建。工作流需先进入默认分支 |
-| 推送匹配版本的 Git 标签，如 `ios-v0.1.0` | 除上述步骤外，校验 SHA-256 并创建包含 IPA 和 SHA256SUMS 的 GitHub Release 草稿，维护者可检查后发布 |
+| 涉及 iOS 工程或工作流的 PR | 运行 Swift 单测、模拟网关自测和打包脚本测试，编译 iPhone Release 与模拟器 Debug，验证配对、问答和停车。上传测试报告，跳过 App 打包和 IPA 上传 |
+| 涉及上述路径的改动进入 main | 重新验证 main 的实际提交，全部通过后生成未签名 IPA、上传并显示 SHA-256。直接推送 main 也会触发 |
+| Actions → iOS → Run workflow | 选择 main 可重建 IPA。其他分支只跑检查和编译测试 |
+| 推送版本标签，如 `ios-v0.1.0` | 仅允许 main 历史中已有且应用版本匹配的提交。验证、打包、校验 SHA-256 后创建 GitHub Release 草稿 |
 
-IPA 文件名包含应用版本、运行编号、重试次数和构建提交短哈希。PR 默认为测试合并提交。构建号来自 GitHub 的运行编号，重试同一运行不改变构建号。Swift 的 xUnit 报告默认保留 14 天，Actions IPA 保留 30 天，受仓库限制。发布新版本时先更新 `Config/Info.plist` 的 CFBundleShortVersionString，再为对应的已审核提交打匹配的版本标签。仅推送版本标签的草稿任务有写权限，日常测试不需要配置 Secrets。
+IPA 文件名包含应用版本、运行编号、重试次数和构建提交短哈希。构建号来自 GitHub 的运行编号，重试同一运行不改变构建号。Swift 的 xUnit 报告默认保留 14 天，Actions IPA 保留 30 天，受仓库限制。发布新版本时先更新 `Config/Info.plist` 的 CFBundleShortVersionString，再为对应的已审核提交打匹配的版本标签。仅推送版本标签的草稿任务有写权限，日常测试不需要配置 Secrets。
 
 构建默认在 GitHub 托管的 Intel Mac 上运行，真机产物固定检查 ARM64。若该运行器排队过长，可在 Settings → Secrets and variables → Actions → Variables 将仓库变量 `IOS_MACOS_RUNNER` 设为 `macos-15` 切换到 Apple Silicon 主机，再重新运行。
 
