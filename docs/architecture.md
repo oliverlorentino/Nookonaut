@@ -34,12 +34,12 @@ flowchart LR
 
 ## 工程边界
 
-采用单仓库。下表为规划路径，创建文档时尚未实现。Go 后端先组织为模块化单体，只有需要独立运行环境的计算或持久化工作流拆出进程。
+采用单仓库。iOS 工程和联调网关见[手机端](../apps/ios/README.md)，其余路径为规划。Go 后端先组织为模块化单体，只有需要独立运行环境的计算或持久化工作流拆出进程。
 
 | 规划路径 | 技术与职责 | 边界 |
 | --- | --- | --- |
 | `server/` | Go，设备会话、任务、工具、模型网关、上下文、记忆、导航与权限 | 领域层只依赖端口接口，协议、数据库、工作流和供应商通过适配器接入 |
-| `apps/ios/` | Swift、SwiftUI、SpriteKit、AVFoundation、AVAudioEngine、ARKit | 本地采集、时间戳、预处理、回声控制、播放及动画。前台运行 |
+| `apps/ios/` | Swift、SwiftUI Canvas、Speech、AVFoundation、AVAudioEngine、ARKit | 本地采集、时间戳、预处理、回声控制、播放及动画。前台运行 |
 | `firmware/esp32-s3/` | ESP-IDF、C++、FreeRTOS、PWM、PCNT、I²C | 看门狗、启停状态、传感器、速度闭环、里程估计。无需依赖模型 |
 | `apps/studio/` | React、TypeScript | 任务时间线、可视化、授权接管、停止、回放 |
 | `services/perception/` | 按需引入 Python、OpenCV、Open3D 或 C++ | 输入有时间基准的观测，输出带置信度的空间事实，不持有电机权限 |
@@ -49,6 +49,8 @@ flowchart LR
 Go 内部按业务能力划分包。以运动为例，领域对象表达控制权、动作状态与安全条件，应用服务协调请求和回报，设备网关负责传输。更换模拟器、模型或底盘时保留任务和工具契约。
 
 ## 通信与延迟
+
+首版[手机网关 v1](../apps/ios/Gateway.md)使用本机普通话识别和系统语音合成，控制与按需图像经两条独立的 WebSocket 传输。JPEG 和可选深度共用一个媒体包。下表中的 WebRTC 与独立二进制深度流为后续连续媒体方案。
 
 | 数据 | 首选方案 | 拥塞与中断时的行为 |
 | --- | --- | --- |
