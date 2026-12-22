@@ -31,7 +31,7 @@ final class Robot: ObservableObject {
     @Published private(set) var endpoint: Endpoint?
     @Published private(set) var wantMic = false
     @Published private(set) var wantLens = Lens.off
-    private let gateway = Gateway()
+    let gateway = Gateway()
     private let voice = Voice()
     private var camera: Camera?
     private var generation = UUID()
@@ -141,11 +141,15 @@ final class Robot: ObservableObject {
               let code = Endpoint(address, token: key, simulator: Pairing.simulator),
               let next = await gateway.exchange(code), !moving, !pending,
               Pairing.store(next) else { return false }
+        connectPairedDevice(next)
+        return true
+    }
+
+    func connectPairedDevice(_ next: Endpoint) {
         disconnect()
         privacy = Privacy()
         endpoint = next
         tick()
-        return true
     }
 
     func localPowerRemoved() {

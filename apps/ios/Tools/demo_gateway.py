@@ -45,6 +45,8 @@ class Session:
             return
         self.in_seq = p["seq"]
         kind = p["type"]
+        if os.environ.get("NOOK_DEMO_CODE") and kind in ("hello", "utterance", "stop"):
+            print("Simulator sent:", kind, flush=True)
         if kind in ("hello", "heartbeat"):
             self.lens = p.get("lens") if p.get("camera") else None
             await self.send("ready" if kind == "hello" else "status", moving=False, simulated=True,
@@ -76,6 +78,8 @@ class Fixture:
         headers = ws.request.headers
         channel = headers.get("X-Nook-Channel")
         auth = headers.get("Authorization", "")
+        if os.environ.get("NOOK_DEMO_CODE") and channel in ("pair", "control", "media"):
+            print("Simulator connected:", channel, flush=True)
         if channel == "pair":
             if (self.code and self.tries < 10 and time.monotonic() < self.until
                     and hmac.compare_digest(auth, "Bearer " + self.code)):
