@@ -4,6 +4,27 @@
 
 同一台 iPhone 横屏显示表情、听取普通话、播报回复、按需提供画面。支持 iOS 17 及以上，目标设备为 iPhone 12 Pro。客户端不包含大模型、导航或电机接口。随附的 Python 网关只为验证连接和手机交互，不会驱动车辆。**真机验收前请保持底盘断电。**
 
+## 从 GitHub 下载未签名 IPA
+
+进入 [Actions → iOS](https://github.com/oliverlorentino/Nookonaut/actions/workflows/ios.yml)，登录 GitHub，选中 main 上通过检查的构建或已发布标签对应的构建。PR 检查只提供测试报告。在 Summary 点以 `Nookonaut-` 开头、以 `-unsigned.ipa` 结束的文件。下载后保留 IPA 原文件。在 Windows 上可用 PowerShell 核对文件的 SHA-256 与运行摘要一致。
+
+```powershell
+Get-FileHash -Algorithm SHA256 -Path .\Nookonaut-*.ipa
+```
+
+在 Windows 上用支持自签的工具（例如 Sideloadly）选择这份 IPA 和已配对的 iPhone，在本机完成签名与安装。根据 iOS 的提示信任开发者并启用开发者模式。免费个人签名一般约 7 天有效，续签时使用同一账户与相同 App 标识。自签工具、账户限制及权限需要真机验证。Apple ID、密码和签名文件均无需交给 GitHub。
+
+| 事件 | 产物 |
+| --- | --- |
+| 涉及 iOS 工程或工作流的 PR | 运行 Swift 单测、模拟网关自测和打包脚本测试，编译 iPhone Release 与模拟器 Debug，验证配对、问答和停车。上传测试报告，跳过 App 打包和 IPA 上传 |
+| 涉及上述路径的改动进入 main | 重新验证 main 的实际提交，全部通过后生成未签名 IPA、上传并显示 SHA-256。直接推送 main 也会触发 |
+| Actions → iOS → Run workflow | 选择 main 可重建 IPA。其他分支只跑检查和编译测试 |
+| 推送版本标签，如 `ios-v0.1.0` | 仅允许 main 历史中已有且应用版本匹配的提交。验证、打包、校验 SHA-256 后创建 GitHub Release 草稿 |
+
+IPA 文件名包含应用版本、运行编号、重试次数和构建提交短哈希。构建号来自 GitHub 的运行编号，重试同一运行不改变构建号。Swift 的 xUnit 报告默认保留 14 天，Actions IPA 保留 30 天，受仓库限制。发布新版本时先更新 `Config/Info.plist` 的 CFBundleShortVersionString，再为对应的已审核提交打匹配的版本标签。仅推送版本标签的草稿任务有写权限，日常测试不需要配置 Secrets。
+
+构建默认在 GitHub 托管的 Intel Mac 上运行，真机产物固定检查 ARM64。若该运行器排队过长，可在 Settings → Secrets and variables → Actions → Variables 将仓库变量 `IOS_MACOS_RUNNER` 设为 `macos-15` 切换到 Apple Silicon 主机，再重新运行。
+
 ## 先看效果
 
 用 Xcode 16 或更新版本打开 `apps/ios/Nook.xcodeproj`，选 Nook 和一台 iPhone 模拟器，按 ⌘R。无需第三方 Swift 依赖、模型密钥或传感器权限。离线时轻点脸部可切换表情。右上角打开设置，主界面和设置页均有红色停止键。
@@ -22,7 +43,7 @@ python3 -m venv .venv
 
 ## Windows 主机与真实 iPhone
 
-Windows 可编辑源码、运行模拟网关和后续 Go 后端。真机安装仍需 Apple 签名。使用可连接真机的 Mac，选择 Nook target → Signing & Capabilities → Team，选自己的 Personal Team 和唯一的 Bundle Identifier。连接并信任手机，按系统提示开启开发者模式，选真机运行。免费签名通常约 7 天到期。GitHub Actions 的未签名构建用于验证工程，无法直接装到手机上。
+Windows 可编辑源码、运行模拟网关和后续 Go 后端。真机安装仍需 Apple 签名。使用可连接真机的 Mac，选择 Nook target → Signing & Capabilities → Team，选自己的 Personal Team 和唯一的 Bundle Identifier。连接并信任手机，按系统提示开启开发者模式，选真机运行。免费签名通常约 7 天到期。也可以下载 Actions 生成的 IPA 后在 Windows 上自行签名。
 
 **局域网必须用 WSS**。使用受 iPhone 信任、包含服务器主机名或 IP 的证书。下例在 Windows PowerShell 中运行，假设电脑的局域网地址为 `192.168.1.50`，证书和私钥保存在项目外。只在受信任的家庭网络向手机开放 TCP 9443，禁止公网端口转发。
 
