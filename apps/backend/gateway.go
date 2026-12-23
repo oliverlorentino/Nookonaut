@@ -11,9 +11,11 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
+	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/memory"
 )
 
 type gateway struct {
+	store    *memory.Store
 	dir      string
 	prompts  *prompts
 	engine   model
@@ -81,7 +83,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.cancel()
 		}
 		ctx, cancel := context.WithCancel(r.Context())
-		s = &session{ctx: ctx, cancel: cancel, id: sid, conn: conn, g: g, seen: make(map[uuid.UUID]bool)}
+		s = &session{library: g.store.For(digest(key)), ctx: ctx, cancel: cancel, id: sid, conn: conn, g: g, seen: make(map[uuid.UUID]bool)}
 		g.active = s
 		g.mu.Unlock()
 		defer func() {
@@ -139,7 +141,7 @@ type packet struct {
 	ID, Session, Turn, Ref uuid.UUID
 	Seq                    uint64
 	Type, Text, Lens       string
-	Cloud, Camera          bool
+	Cloud, Camera, Memory  bool
 	Captured               float64
 	Battery                *float64
 	Data                   []byte

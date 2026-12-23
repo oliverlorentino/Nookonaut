@@ -1,0 +1,22 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nook
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a random alphanumeric password in .env}
+    volumes:
+      - facts:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nook"]
+      interval: 3s
+      retries: 15
+      timeout: 2s
+  nookd:
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NOOK_DATABASE_URL: postgresql://nook:${POSTGRES_PASSWORD}@db/nook?sslmode=disable
+volumes:
+  facts:

@@ -88,8 +88,13 @@ func (s *session) media(c *websocket.Conn) {
 			continue
 		}
 		s.mu.Lock()
-		if s.waiting == q && time.Since(at) <= 500*time.Millisecond {
-			q.reply <- p.Data
+		if s.waiting == q && s.current != nil && s.current.id == p.Turn && time.Since(at) <= 500*time.Millisecond {
+			if p.Lens == "world" && s.current.world != uuid.Nil && s.current.world != p.Geometry.World {
+				q.reply <- nil
+			} else {
+				s.current.world = p.Geometry.World
+				q.reply <- p.Data
+			}
 			s.waiting = nil
 		}
 		s.mu.Unlock()

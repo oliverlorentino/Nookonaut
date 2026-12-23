@@ -8,12 +8,14 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
+	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/memory"
 )
 
 type turn struct {
 	id     uuid.UUID
 	ctx    context.Context
 	cancel context.CancelFunc
+	world  uuid.UUID
 }
 type session struct {
 	ctx    context.Context
@@ -33,6 +35,11 @@ type session struct {
 	history        []exchange
 	records        int
 	origin         time.Time
+	library        *memory.Library
+	memoryOn       bool
+	short          memory.Book
+	suppressed     []string
+	saved          *Plan
 }
 
 type fields map[string]any
@@ -52,6 +59,9 @@ func (s *session) send(kind string, f fields) uuid.UUID {
 func (s *session) interrupt() {
 	if s.current != nil {
 		s.current.cancel()
+		if s.saved.live() {
+			s.saved.State = paused
+		}
 	}
 	s.current = nil
 	s.waiting = nil
@@ -85,16 +95,21 @@ func (s *session) handle(p packet) {
 			s.origin = epoch
 		}
 		cloud := p.Cloud && s.g.cloud
-		if cloud != s.cloud || p.Lens != s.phone.Lens || (!p.Camera && s.phone.Camera) {
+		enabled := p.Memory && s.library != nil
+		if enabled != s.memoryOn || cloud != s.cloud || p.Lens != s.phone.Lens || (!p.Camera && s.phone.Camera) {
 			if s.current != nil {
 				id := s.current.id
 				s.interrupt()
 				s.send("done", fields{"turn": id})
 			}
-			if cloud != s.cloud {
+			s.saved = nil
+			if enabled != s.memoryOn || cloud != s.cloud {
+				s.short = memory.Book{}
+				s.suppressed = nil
 				s.history = nil
 			}
 		}
+		s.memoryOn = enabled
 		s.cloud = cloud
 		s.phone = device{Lens: p.Lens, Camera: p.Camera && (p.Lens == "front" || p.Lens == "world"), Battery: p.Battery}
 		status := "status"
@@ -113,8 +128,9 @@ func (s *session) handle(p packet) {
 		} else {
 			info += " · 本地模型"
 		}
-		s.send(status, fields{"moving": false, "simulated": true, "cloud": cloud, "memory": false, "recording": false, "state": "stationary", "text": info})
+		s.send(status, fields{"moving": false, "simulated": true, "cloud": cloud, "memory": enabled, "recording": false, "state": "stationary", "text": info})
 	case "stop":
+		s.saved = nil
 		s.interrupt()
 		// This gateway has no actuator. Never reuse this ack for a physical chassis.
 		s.send("stop.ack", fields{"ref": p.ID, "moving": false})
@@ -143,26 +159,105 @@ func (s *session) handle(p packet) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(s.ctx, 25*time.Second)
-		t := &turn{p.Turn, ctx, cancel}
+		t := &turn{id: p.Turn, ctx: ctx, cancel: cancel}
 		s.current = t
 		s.send("expression.set", fields{"turn": p.Turn, "mood": "thinking"})
-		job := task{engine: s.g.engine, prompt: s.g.prompts.current.Load(), phone: s.phone, history: s.history,
+		if !s.saved.live() {
+			s.saved = nil
+		}
+		job := task{suppressed: append([]string(nil), s.suppressed...), prior: s.saved.snapshot(), durable: s.memoryOn, book: s.short.Clone(), checkpoint: func(plan *Plan) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.current == t && t.ctx.Err() == nil && plan.live() {
+				s.saved = plan
+			}
+		}, engine: s.g.engine, prompt: s.g.prompts.current.Load(), phone: s.phone, history: s.history,
 			capture: func(ctx context.Context) []byte { return s.capture(ctx, t) }}
+		if s.saved == nil {
+			s.saved = startPlan(p.Text)
+			job.plan = s.saved.snapshot()
+		}
 		go s.execute(t, job, p.Text)
 	}
 }
 
 func (s *session) execute(t *turn, job task, text string) {
-	out := job.run(t.ctx, text)
+	// No model, database or capture work may hold the control lock.
+	var err error
+	if job.durable {
+		ctx, cancel := context.WithTimeout(t.ctx, 2*time.Second)
+		b, e := s.library.Load(ctx)
+		cancel()
+		err = e
+		if (job.book.Version != b.Version && (len(job.history) > 0 || job.prior != nil)) || err != nil {
+			job.history = nil
+			job.prior = nil
+			job.clearHistory = true
+		}
+		// Suppression is connection-local. Exclude these IDs from both sides of
+		// a commit so an ordinary voice command cannot erase a durable record.
+		for _, id := range job.suppressed {
+			b.Erase("fact", id)
+		}
+		job.book = b.Clone()
+		job.fresh = func(ctx context.Context) bool {
+			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			return s.library.Current(ctx, b.Version)
+		}
+	}
+	base := job.book.Clone()
+	var out outcome
+	if err == nil {
+		out = job.run(t.ctx, text)
+		if job.durable && t.ctx.Err() == nil {
+			ctx, cancel := context.WithTimeout(t.ctx, 2*time.Second)
+			if job.committable() && job.book.Changed {
+				err = s.library.Commit(ctx, base, job.book)
+				if err == nil {
+					job.book.Version++
+				}
+			} else if !s.library.Current(ctx, base.Version) {
+				err = memory.ErrStale
+			}
+			cancel()
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.current != t || s.ctx.Err() != nil {
 		return
 	}
-	if t.ctx.Err() != nil {
-		out = outcome{text: "这次等待超时了，请再试一次。"}
-	}
+	expired := t.ctx.Err() != nil
 	s.interrupt()
+	switch {
+	case err != nil:
+		s.short = memory.Book{}
+		s.history = nil
+		s.saved = nil
+		out = outcome{text: "记忆已变化或暂不可用，请重新提问。"}
+	case expired:
+		out = outcome{text: "这次等待超时了，请再试一次。"}
+	default:
+		s.saved = nil
+		if job.plan.live() {
+			s.saved = job.plan.snapshot()
+		}
+		if job.clearHistory {
+			s.history = nil
+			out.remember = false
+		}
+		if job.committable() {
+			if job.durable {
+				s.suppressed = job.suppressed
+				s.short = memory.Book{Version: job.book.Version}
+			} else {
+				s.short = job.book.Clone()
+			}
+		} else if job.durable {
+			s.short.Version = base.Version
+		}
+	}
 	if out.text != "" {
 		s.send("speak", fields{"turn": t.id, "text": out.text})
 		if out.remember {

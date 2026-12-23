@@ -46,7 +46,7 @@ func TestToolBoundaries(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			step := 0
 			history := []exchange{{ID: "H1", Reply: "猫在门边"}, {ID: "H2"}, {ID: "H3"}, {ID: "H4"}, {ID: "H5"}}
-			job := task{phone: device{Camera: tc.name != "no camera"}, history: history, capture: func(context.Context) []byte { return []byte("img") }}
+			job := task{phone: device{Camera: tc.name != "no camera"}, history: history, capture: func(context.Context) []byte { return testJPEG() }}
 			job.engine = fake(func(_ context.Context, _ *prompt, in input, imgs [][]byte) ([]byte, error) {
 				if len(imgs) != len(in.Frames) || len(in.Recent) != 4 || in.Remaining != 4-step {
 					t.Fatal("invalid context")
@@ -137,7 +137,7 @@ func TestTurnPinsPrompt(t *testing.T) {
 	job := task{phone: device{Camera: true}, prompt: p.current.Load()}
 	job.capture = func(context.Context) []byte {
 		p.current.Store(&prompt{text: "updated"})
-		return []byte("frame")
+		return testJPEG()
 	}
 	job.engine = fake(func(_ context.Context, active *prompt, in input, _ [][]byte) ([]byte, error) {
 		if active.text != builtin {

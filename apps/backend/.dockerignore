@@ -4,3 +4,8 @@
 !*.go
 *_test.go
 !prompts/agent.md
+
+!agent-tools.json
+!internal/
+!internal/**/*.go
+internal/**/*_test.go

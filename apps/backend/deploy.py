@@ -1,5 +1,6 @@
 """Run on the deployment host. Pull only an image, never execute repo updates."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -33,7 +34,8 @@ def deploy(local):
     if container:
         old, health = docker("inspect", "-f", "{{.Image}} {{.State.Health.Status}}",
                              container, capture=True).split()
-        new = docker("compose", "config", "--images", capture=True)
+        config = json.loads(docker("compose", "config", "--format", "json", capture=True))
+        new = config["services"]["nookd"]["image"]
         if health == "healthy":
             if old == docker("image", "inspect", "-f", "{{.Id}}", new, capture=True):
                 print("Already running the healthy release", old, flush=True)

@@ -16,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/google/uuid"
+	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/memory"
 )
 
 type phone struct {
@@ -75,7 +76,11 @@ func (p *phone) recv(kind string) fields {
 
 func setup(t *testing.T, m model, cloud bool) *phone {
 	t.Helper()
-	g := &gateway{dir: t.TempDir(), engine: m, prompts: &prompts{}, cloud: cloud}
+	return setupStore(t, m, cloud, nil)
+}
+func setupStore(t *testing.T, m model, cloud bool, db *memory.Store) *phone {
+	t.Helper()
+	g := &gateway{store: db, dir: t.TempDir(), engine: m, prompts: &prompts{}, cloud: cloud}
 	if err := g.prompts.load(); err != nil {
 		t.Fatal(err)
 	}
@@ -112,17 +117,25 @@ func setup(t *testing.T, m model, cloud bool) *phone {
 	return p
 }
 
-func TestPhoneVisionAndFollowUp(t *testing.T) {
+func testJPEG() []byte {
 	var jpegData bytes.Buffer
-	if err := jpeg.Encode(&jpegData, image.NewRGBA(image.Rect(0, 0, 8, 8)), nil); err != nil {
-		t.Fatal(err)
+	img := image.NewGray(image.Rect(0, 0, 8, 8))
+	for i := range img.Pix {
+		img.Pix[i] = byte(i * 29)
 	}
+	if err := jpeg.Encode(&jpegData, img, nil); err != nil {
+		panic(err)
+	}
+	return jpegData.Bytes()
+}
+func TestPhoneVisionAndFollowUp(t *testing.T) {
+	jpegData := bytes.NewBuffer(testJPEG())
 	p := setup(t, fake(func(ctx context.Context, _ *prompt, in input, imgs [][]byte) ([]byte, error) {
 		if in.Text == "刚才呢" {
 			if len(in.Recent) != 1 || in.Recent[0].Reply != "蓝杯在左边" || len(imgs) != 0 {
 				t.Error("wrong follow-up context")
 			}
-			return []byte(direct), nil
+			return []byte(strings.Replace(direct, "[]", `["H1"]`, 1)), nil
 		}
 		if len(imgs) == 0 {
 			return []byte(observe), nil

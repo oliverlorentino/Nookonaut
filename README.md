@@ -8,7 +8,7 @@ Nookonaut 是一个在室内移动、观察、对话和记忆的机器人项目�
 
 **当前阶段 · iPhone 与 Go 静止联调**
 
-[原生 Swift 客户端与运行指南](apps/ios/README.md)提供 Xcode 工程、语音与表情、按需取景、空间观测和独立停止入口。[Go 后端与 Docker 启动指南](apps/backend/README.md)提供手机配对、按需取图、模型问答、短期追问和提示词热更新。下方移动流程仍是整机验收目标，尚未接入底盘。
+[原生 Swift 客户端与运行指南](apps/ios/README.md)提供 Xcode 工程、语音与表情、按需取景、空间观测和独立停止入口。[Go 后端与 Docker 启动指南](apps/backend/README.md)提供手机配对、按需取图、模型问答、任务规划、打断恢复、可选 PostgreSQL 记忆、提示词热更新和离线网格评测。下方移动流程仍是整机验收目标，尚未接入底盘。
 
 ## 第一次演示
 

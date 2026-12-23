@@ -19,11 +19,19 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    services:
+      db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 2s --health-retries 15
     defaults:
       run:
         shell: bash
         working-directory: apps/backend
     env:
+      NOOK_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
       NOOK_IMAGE: nookd:ci
       COMPOSE_PROJECT_NAME: nook-ci
     steps:
@@ -43,9 +51,14 @@ jobs:
           go vet ./...
       - name: Unit and WebSocket tests with race detection
         run: go test -race -cover -timeout 90s ./...
+      - name: Replay the offline search with PostgreSQL motion fencing
+        run: |
+          NOOK_SIM_DATABASE_URL="$NOOK_TEST_DATABASE_URL" go run . simulate testdata/hall.json > "$RUNNER_TEMP/episodes.jsonl"
+          jq -se 'map(.visits) == [2,1] and all(.[]; .state == "succeeded")' "$RUNNER_TEMP/episodes.jsonl"
       - name: Build and smoke-test the deployment
         run: |
           docker compose config -q
+          POSTGRES_PASSWORD=ci docker compose -f compose.yaml -f compose.postgres.yaml config -q
           docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$NOOK_IMAGE" .
           python3 deploy.py --local
           curl -fsS http://127.0.0.1:8080/healthz

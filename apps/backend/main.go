@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 )
 
 func env(name, defaultValue string) string {
@@ -22,6 +23,11 @@ func env(name, defaultValue string) string {
 }
 
 func main() {
+	zone, err := time.LoadLocation(env("NOOK_TIMEZONE", "Asia/Shanghai"))
+	if err != nil {
+		log.Fatal("invalid NOOK_TIMEZONE")
+	}
+	time.Local = zone
 	addr := env("NOOK_ADDR", "127.0.0.1:8080")
 	dir := env("NOOK_DATA_DIR", "./data")
 	if len(os.Args) == 2 && os.Args[1] == "health" {
@@ -35,6 +41,18 @@ func main() {
 			os.Exit(1)
 		}
 		res.Body.Close()
+		return
+	}
+	if len(os.Args) == 3 && os.Args[1] == "simulate" {
+		if err := simulate(os.Args[2], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "erase" {
+		if err := erase(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
 		return
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -55,7 +73,7 @@ func main() {
 				}
 			}
 		default:
-			log.Fatal("usage: nookd [pair|revoke|health]")
+			log.Fatal("usage: nookd [pair|revoke|health|simulate FILE|erase ...]")
 		}
 		return
 	}
@@ -67,6 +85,15 @@ func main() {
 	}
 	go p.watch(ctx, 2*time.Second)
 	g := &gateway{dir: dir, prompts: p}
+	if os.Getenv("NOOK_DATABASE_URL") != "" {
+		db, err := database(ctx)
+		if err != nil {
+			log.Fatal("cannot initialize memory database, check NOOK_DATABASE_URL and permissions")
+		}
+		defer db.Close()
+		g.store = db
+		go db.Maintain(ctx)
+	}
 	mode := env("NOOK_MODEL_MODE", "off")
 	if mode != "off" {
 		m, err := newChat(os.Getenv("NOOK_MODEL_URL"), os.Getenv("NOOK_MODEL_KEY"), os.Getenv("NOOK_MODEL_NAME"), mode)

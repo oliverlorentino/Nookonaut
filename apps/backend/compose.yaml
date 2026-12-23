@@ -13,6 +13,9 @@ services:
       - state:/data
       - ./overrides:/config:ro
     environment:
+      NOOK_TIMEZONE: ${NOOK_TIMEZONE:-Asia/Shanghai}
+      NOOK_HOME_ID: ${NOOK_HOME_ID:-home}
+      NOOK_DATABASE_URL: ${NOOK_DATABASE_URL:-}
       NOOK_MODEL_MODE: ${NOOK_MODEL_MODE:-off}
       NOOK_MODEL_NAME: ${NOOK_MODEL_NAME:-}
       NOOK_MODEL_URL: ${NOOK_MODEL_URL:-}

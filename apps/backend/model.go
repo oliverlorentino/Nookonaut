@@ -56,18 +56,20 @@ func newChat(endpoint, key, name, mode string) (*chat, error) {
 }
 
 const contract = `
-每次只输出以下一种 JSON 对象，不能混合或增加字段。
-{"kind":"answer","outcome":"success","text":"简短回答","evidence":[]}，outcome 也可以为 partial 或 failed。evidence 只引用已返回的编号，不编造来源。
+每轮输出一个 JSON 对象。简单决定可直接返回以下四种之一，也可以包装成 {"plan":{"relation":"amend","intent":"search","goal":"找蓝杯","scope":"客厅","subgoals":["查线索","核对现场"]},"assessment":{"frame_id":"F1","target":"found","entity":"蓝杯","place":"茶几","clear":true},"decision":{...}}。plan 和 assessment 可省略。
+{"kind":"answer","outcome":"success","text":"简短回答","evidence":[]}。outcome 也可为 partial 或 failed。只引用已经返回的编号。
 {"kind":"ask_user","question":"澄清问题","missing":"缺失项"}
 {"kind":"ignore"}
-{"kind":"call","name":"observe","arguments":{}} 请求当前镜头新图。
-{"kind":"call","name":"get_device_status","arguments":{}} 读取手机状态。
-{"kind":"call","name":"search_memory","arguments":{"query":"关键词"}} 搜索最近对话。
-只能使用 available 中的工具。附图顺序对应 frames，最后一步直接回答或澄清。
+{"kind":"call","name":"observe","arguments":{}}。只用 available 及 tools 中列出的工具与参数。剩一步直接回答或澄清。
+intent 取 dialogue、observe、history、locate、explain、search、navigate、device 或 memory。只有插话才填 relation，取 resume、amend、replace、side、wait、cancel。最多六个子目标。
+assessment 只针对最后一张图，target 取 found、empty 或 unknown。用原话的对象名称。遮挡或不确定填 unknown 和 clear=false。
 `
 
 func (c *chat) decide(ctx context.Context, p *prompt, in input, frames [][]byte) ([]byte, error) {
-	meta, err := json.Marshal(in)
+	meta, err := json.Marshal(struct {
+		input
+		Tools []toolSpec `json:"tools"`
+	}{in, availableSpecs(in.Available)})
 	if err != nil {
 		return nil, err
 	}
