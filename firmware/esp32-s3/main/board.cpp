@@ -42,9 +42,11 @@ void deadman(void *) {
   }
 }
 void output(gpio_num_t pin) {
-  ESP_ERROR_CHECK(gpio_reset_pin(pin));
   ESP_ERROR_CHECK(gpio_set_level(pin, 0));
-  ESP_ERROR_CHECK(gpio_set_direction(pin, GPIO_MODE_OUTPUT));
+  gpio_config_t out{};
+  out.pin_bit_mask = 1ULL << pin;
+  out.mode = GPIO_MODE_OUTPUT;
+  ESP_ERROR_CHECK(gpio_config(&out));
 }
 void drive(const Status &q) {
   if (q.mode != Mode::Moving)

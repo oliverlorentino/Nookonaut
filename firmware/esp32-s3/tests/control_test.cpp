@@ -257,5 +257,22 @@ int main() {
     }
     r.fault("expired");
   }
+  {
+    Rig r;
+    for (int n = 0; n < 2; ++n) {
+      r.renew();
+      assert(r.status().mode == Mode::Moving);
+      r.step(false, true);
+      for (int k = 0; k < 21; k++)
+        r.step();
+      ++r.cmd.generation;
+      ++r.cmd.operation;
+      ++r.cmd.lease;
+    }
+    r.cmd.operation -= 2;
+    r.cmd.lease -= 2;
+    r.renew();
+    assert(r.status().mode == Mode::Idle);
+  }
   puts("R1 controller checks passed");
 }

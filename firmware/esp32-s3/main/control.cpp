@@ -139,8 +139,8 @@ void Control::tick(Ms now, const Sensors &s, bool stop, bool physicalReset,
         std::abs(right) <= .10f && std::abs(c.angular) <= 1.2f &&
         ((moving && state.lease == c.lease && state.operation == c.operation &&
           left == target[0] && right == target[1]) ||
-         (!moving && stable && c.lease != state.lease &&
-          c.operation != state.operation))) {
+         (!moving && stable && c.lease > state.lease &&
+          c.operation > state.operation))) {
       if (!moving) {
         started = now;
         state.stopped = false;

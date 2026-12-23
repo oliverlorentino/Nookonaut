@@ -26,15 +26,27 @@ jobs:
           persist-credentials: false
       - name: Native safety tests
         run: bash test.sh
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: apps/backend/go.mod
+          cache-dependency-path: apps/backend/go.sum
+      - name: Test and cross-compile the stand tool
+        working-directory: apps/backend
+        run: |
+          go test -race ./cmd/nookbench
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o ../../firmware/esp32-s3/out/nookbench.exe ./cmd/nookbench
       - name: Fetch pinned drivers
         run: python3 fetch.py
       - name: Compile and merge the ESP32-S3 image
         run: |
+          python3 -c 'open("out/blank.bin","wb").write(bytes([255])*4096)'
           docker run --rm -v "$PWD:/src" -w /src -e IDF_TARGET=esp32s3 espressif/idf:v5.4.3 \
-            bash -ec 'idf.py build && cd build && esptool.py --chip esp32s3 merge_bin -o ../out/nook-r1.bin @flash_args'
-          test "$(stat -c%s out/nook-r1.bin)" -lt 4259840
+            bash -ec 'idf.py build && cd build && esptool.py --chip esp32s3 merge_bin -o ../out/nook-r1.bin @flash_args 0x410000 ../out/blank.bin'
+          test "$(stat -c%s out/nook-r1.bin)" -eq 4263936
           cp deps/pololu/LICENSE.txt out/Pololu-license.txt
-          cd out && sha256sum nook-r1.bin > SHA256SUMS
+          cp deps/protocols/components/esp_websocket_client/LICENSE out/Websocket-license.txt
+          cp README.md out/
+          cd out && sha256sum nook-r1.bin nookbench.exe > SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: nook-r1-${{ github.sha }}
@@ -44,3 +56,6 @@ jobs:
             firmware/esp32-s3/out/nook-r1.bin
             firmware/esp32-s3/out/Pololu-license.txt
             firmware/esp32-s3/out/SHA256SUMS
+            firmware/esp32-s3/out/Websocket-license.txt
+            firmware/esp32-s3/out/README.md
+            firmware/esp32-s3/out/nookbench.exe
