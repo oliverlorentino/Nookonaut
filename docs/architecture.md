@@ -1,6 +1,6 @@
 # 系统架构与数据流
 
-[首页](../README.md) · [Go 后端设计](go-backend.md) · [产品需求](PRD.md) · [执行协议](agent-loop.md)
+[首页](../README.md) · [Go 详细架构与工具表](agent-runtime.md) · [找杯子时序](go-backend.md) · [产品需求](PRD.md) · [执行协议](agent-loop.md)
 
 ## 运行拓扑
 

@@ -1,0 +1,25 @@
+{
+  "version": "0.2",
+  "scenario": "合成示例。已允许的隔离区域，定位和感知有效，长期记忆开启。只到门外。",
+  "goal": "努克，去厕所",
+  "first_visit": [
+    {"step":1, "decision":{"kind":"call","name":"search_memory","arguments":{"query":"厕所","kind":"place"}}, "summary":"没有匹配地点"},
+    {"step":2, "decision":{"kind":"call","name":"observe","arguments":{}}, "summary":"F1 走廊有两扇门"},
+    {"step":3, "decision":{"kind":"call","name":"find_frontiers","arguments":{}}, "summary":"B1 和 B2 可从走廊一侧观察"},
+    {"step":4, "decision":{"kind":"call","name":"find_viewpoint","arguments":{"frontier_ids":["B1","B2"],"goal":"找到卫生间门口"}}, "summary":"V2 近门，V3 远门"},
+    {"step":5, "decision":{"kind":"call","name":"navigate_to","arguments":{"target_id":"V2"}}, "summary":"O4 到近门已停稳"},
+    {"step":6, "decision":{"kind":"call","name":"observe","arguments":{}}, "summary":"近门新图 F2"},
+    {"step":7, "decision":{"kind":"call","name":"inspect_frame","arguments":{"frame_id":"F2","focus":"room"}}, "summary":"看见床和衣柜，近门已查，V3 仍有效"},
+    {"step":8, "decision":{"kind":"call","name":"navigate_to","arguments":{"target_id":"V3"}}, "summary":"O8 到远门已停稳，定位有效"},
+    {"step":9, "decision":{"kind":"call","name":"observe","arguments":{}}, "summary":"远门新图 F3"},
+    {"step":10, "decision":{"kind":"call","name":"inspect_frame","arguments":{"frame_id":"F3","focus":"room"}}, "summary":"看到马桶和洗手池，房间关联通过，自动登记 H7 与门外 P7"},
+    {"step":11, "decision":{"kind":"answer","outcome":"success","text":"我到了走廊尽头的卫生间门口。","evidence":["O8","F3","H7"]}}
+  ],
+  "return_visit": [
+    {"step":1, "decision":{"kind":"call","name":"search_memory","arguments":{"query":"洗手间","kind":"place"}}, "summary":"H7 命中 P7，地图 M1 已重新对齐"},
+    {"step":2, "decision":{"kind":"call","name":"navigate_to","arguments":{"target_id":"P7"}}, "summary":"O21 按今天的路况重新规划并确认已停稳"},
+    {"step":3, "decision":{"kind":"call","name":"observe","arguments":{}}, "summary":"停稳后取得新画面 F9"},
+    {"step":4, "decision":{"kind":"call","name":"inspect_frame","arguments":{"frame_id":"F9","focus":"room"}}, "summary":"门口和房间线索仍匹配"},
+    {"step":5, "decision":{"kind":"answer","outcome":"success","text":"我又到卫生间门口了。","evidence":["O21","F9","H7"]}}
+  ]
+}
