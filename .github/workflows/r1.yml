@@ -30,13 +30,14 @@ jobs:
         with:
           go-version-file: apps/backend/go.mod
           cache-dependency-path: apps/backend/go.sum
-      - name: Test and cross-compile the stand tool
-        working-directory: apps/backend
-        run: |
-          go test -race ./cmd/nookbench
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o ../../firmware/esp32-s3/out/nookbench.exe ./cmd/nookbench
       - name: Fetch pinned drivers
         run: python3 fetch.py
+      - name: Exercise the Go packer and transport against the board codec
+        run: bash bridge.sh
+      - name: Cross-compile the stand tool
+        working-directory: apps/backend
+        run: |
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o ../../firmware/esp32-s3/out/nookbench.exe ./cmd/nookbench
       - name: Compile and merge the ESP32-S3 image
         run: |
           python3 -c 'open("out/blank.bin","wb").write(bytes([255])*4096)'
