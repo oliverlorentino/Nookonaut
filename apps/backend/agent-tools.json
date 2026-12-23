@@ -1,0 +1,453 @@
+{
+  "version": "0.2",
+  "tools": [
+    {
+      "name": "observe",
+      "stage": "A",
+      "owner": "perception",
+      "effect": "capture",
+      "description": "从当前镜头获取一张新图",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "inspect_frame",
+      "stage": "A",
+      "owner": "perception",
+      "effect": "read",
+      "description": "在已有图像中检查物体、房间特征、文字或遮挡",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "frame_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "focus": {
+            "type": "string",
+            "enum": [
+              "objects",
+              "room",
+              "text",
+              "visibility"
+            ]
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "frame_id",
+          "focus"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "compare_frames",
+      "stage": "A",
+      "owner": "perception",
+      "effect": "read",
+      "description": "比较两张可对齐图像中的变化",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "before_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "after_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "before_id",
+          "after_id",
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "search_memory",
+      "stage": "A",
+      "owner": "memory",
+      "effect": "read",
+      "description": "检索当前任务及可用历史线索",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "place_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "place",
+              "object",
+              "event"
+            ]
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "remember",
+      "stage": "A",
+      "owner": "memory",
+      "effect": "write",
+      "description": "提议保存有来源的事实",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "claim": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "maxItems": 8,
+            "uniqueItems": true,
+            "minItems": 1
+          }
+        },
+        "required": [
+          "claim",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "forget",
+      "stage": "A",
+      "owner": "memory",
+      "effect": "write",
+      "description": "按用户明确请求移除本轮指定的临时线索",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "item_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_device_status",
+      "stage": "A",
+      "owner": "gateway",
+      "effect": "read",
+      "description": "读取设备能力、电量、连接和停车状态",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "stop",
+      "stage": "A",
+      "owner": "motion",
+      "effect": "stop",
+      "description": "请求停车并中止当前任务",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_pose",
+      "stage": "B",
+      "owner": "nav",
+      "effect": "read",
+      "description": "查询位置、坐标系、误差和时间",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_obstacles",
+      "stage": "B",
+      "owner": "perception",
+      "effect": "read",
+      "description": "查询已覆盖方向的障碍与盲区",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "move_distance",
+      "stage": "B",
+      "owner": "motion",
+      "effect": "motion",
+      "description": "在已验证范围内沿车头方向短移，单位米",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "distance_m": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "observation_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "distance_m",
+          "observation_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rotate",
+      "stage": "B",
+      "owner": "motion",
+      "effect": "motion",
+      "description": "在整车转动区域已验证时原地转向，逆时针为正",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "angle_deg": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180,
+            "not": {
+              "const": 0
+            }
+          },
+          "observation_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "angle_deg",
+          "observation_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_map",
+      "stage": "C",
+      "owner": "nav",
+      "effect": "read",
+      "description": "获取已知区域、连通关系和地图版本",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "find_frontiers",
+      "stage": "C",
+      "owner": "nav",
+      "effect": "read",
+      "description": "寻找可以从安全一侧继续观察的未知区域边界",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "find_viewpoint",
+      "stage": "C",
+      "owner": "nav",
+      "effect": "read",
+      "description": "根据探索目标为边界生成已验证的候选观察点",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "frontier_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "maxItems": 8,
+            "uniqueItems": true,
+            "minItems": 1
+          },
+          "goal": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "frontier_ids",
+          "goal"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_exploration_progress",
+      "stage": "C",
+      "owner": "nav",
+      "effect": "read",
+      "description": "读取已经检查和未解决的位置及剩余预算",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "navigate_to",
+      "stage": "C",
+      "owner": "nav",
+      "effect": "motion",
+      "description": "到达一个有来源的地点或候选点",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "target_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "target_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "return_to_origin",
+      "stage": "C",
+      "owner": "nav",
+      "effect": "motion",
+      "description": "按当前可达路线返回本次任务的起点",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "non_tool_decisions": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "ask_user"
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "missing": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "kind",
+        "question",
+        "missing"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "answer"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "success",
+            "partial",
+            "failed"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "maxItems": 8,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "kind",
+        "outcome",
+        "text",
+        "evidence"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

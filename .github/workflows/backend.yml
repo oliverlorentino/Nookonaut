@@ -1,0 +1,103 @@
+name: Go backend
+
+on:
+  pull_request:
+    paths: ['apps/backend/**', '.github/workflows/backend.yml']
+  push:
+    branches: [main]
+    paths: ['apps/backend/**', '.github/workflows/backend.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 2s --health-retries 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/backend
+    env:
+      NOOK_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      NOOK_IMAGE: nookd:ci
+      COMPOSE_PROJECT_NAME: nook-ci
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: apps/backend/go.mod
+          cache-dependency-path: apps/backend/go.sum
+          check-latest: true
+      - name: Format, dependencies and vet
+        run: |
+          test -z "$(gofmt -l .)"
+          go mod tidy -diff
+          go mod verify
+          go vet ./...
+      - name: Unit and WebSocket tests with race detection
+        run: go test -race -cover -timeout 90s ./...
+      - name: Replay the offline search with PostgreSQL motion fencing
+        run: |
+          NOOK_SIM_DATABASE_URL="$NOOK_TEST_DATABASE_URL" go run . simulate testdata/hall.json > "$RUNNER_TEMP/episodes.jsonl"
+          jq -se 'map(.visits) == [2,1] and all(.[]; .state == "succeeded")' "$RUNNER_TEMP/episodes.jsonl"
+      - name: Build and smoke-test the deployment
+        run: |
+          docker compose config -q
+          POSTGRES_PASSWORD=ci docker compose -f compose.yaml -f compose.postgres.yaml config -q
+          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$NOOK_IMAGE" .
+          python3 deploy.py --local
+          curl -fsS http://127.0.0.1:8080/healthz
+          test "$(docker compose exec -T nookd /nookd pair | wc -c)" -gt 16
+          docker compose exec -T nookd /nookd revoke
+      - name: Clean up test containers
+        if: always()
+        run: docker compose down -v
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker save "$NOOK_IMAGE" -o "$RUNNER_TEMP/nookd.tar"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: nookd-${{ github.sha }}
+          path: ${{ runner.temp }}/nookd.tar
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: nookd-${{ github.sha }}
+      - name: Publish the tested release for deployment hosts
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nookd"
+          docker load -i nookd.tar
+          echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag nookd:ci "$image:$GITHUB_SHA"
+          docker push "$image:$GITHUB_SHA"
+          docker tag nookd:ci "$image:main"
+          docker push "$image:main"

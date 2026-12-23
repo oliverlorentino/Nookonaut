@@ -1,0 +1,7 @@
+.env
+/data/
+/nookd
+/nookd.exe
+/overrides/
+*.out
+__pycache__/
