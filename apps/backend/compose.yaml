@@ -1,0 +1,22 @@
+services:
+  nookd:
+    image: ${NOOK_IMAGE:-ghcr.io/oliverlorentino/nookd:main}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "127.0.0.1:${NOOK_PORT:-8080}:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - state:/data
+      - ./overrides:/config:ro
+    environment:
+      NOOK_MODEL_MODE: ${NOOK_MODEL_MODE:-off}
+      NOOK_MODEL_NAME: ${NOOK_MODEL_NAME:-}
+      NOOK_MODEL_URL: ${NOOK_MODEL_URL:-}
+      NOOK_MODEL_KEY: ${NOOK_MODEL_KEY:-}
+      NOOK_PROMPT_FILE: ${NOOK_PROMPT_FILE:-}
+volumes:
+  state:
