@@ -39,6 +39,9 @@ func (p *prompts) load() error {
 		if err != nil {
 			return err
 		}
+		if len(b) > 65536 {
+			return fmt.Errorf("prompt exceeds 64 KiB")
+		}
 		s = string(b)
 	}
 	s = strings.ReplaceAll(s, "\r\n", "\n")

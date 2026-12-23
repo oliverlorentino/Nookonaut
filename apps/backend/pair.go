@@ -39,6 +39,7 @@ func issue(dir string) (string, error) {
 	code := rand.Text()
 	return code, store(filepath.Join(dir, "pair"), code)
 }
+
 func matches(path, secret string) bool {
 	b, err := os.ReadFile(path)
 	return err == nil && subtle.ConstantTimeCompare(b, []byte(digest(secret))) == 1

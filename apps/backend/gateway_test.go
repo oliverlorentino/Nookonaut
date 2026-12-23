@@ -39,6 +39,7 @@ func (p *phone) dial(ch string, key string) (*websocket.Conn, error) {
 	}
 	return c, err
 }
+
 func (p *phone) connect(ch, key string) *websocket.Conn {
 	p.t.Helper()
 	c, err := p.dial(ch, key)
@@ -47,6 +48,7 @@ func (p *phone) connect(ch, key string) *websocket.Conn {
 	}
 	return c
 }
+
 func (p *phone) send(kind string, f fields) uuid.UUID {
 	p.t.Helper()
 	p.seq++
@@ -58,6 +60,7 @@ func (p *phone) send(kind string, f fields) uuid.UUID {
 	}
 	return id
 }
+
 func (p *phone) recv(kind string) fields {
 	p.t.Helper()
 	var v fields
@@ -240,4 +243,23 @@ func TestPairExpiry(t *testing.T) {
 	if g.redeem(code) != "" {
 		t.Fatal("expired code accepted")
 	}
+}
+
+func TestIgnoresBackgroundWithoutRemembering(t *testing.T) {
+	p := setup(t, fake(func(ctx context.Context, p *prompt, i input, _ [][]byte) ([]byte, error) {
+		if i.Text == "background" {
+			return []byte(`{"kind":"ignore"}`), nil
+		}
+		if len(i.Recent) > 0 {
+			t.Error("ignored input leaked into history")
+		}
+		return []byte(direct), nil
+	}), false)
+	p.send("utterance", fields{"turn": uuid.New(), "text": "background"})
+	p.recv("expression.set")
+	p.recv("done")
+	p.send("utterance", fields{"turn": uuid.New(), "text": "hello"})
+	p.recv("expression.set")
+	p.recv("speak")
+	p.recv("done")
 }

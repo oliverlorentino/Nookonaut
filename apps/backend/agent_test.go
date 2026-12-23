@@ -80,7 +80,7 @@ func TestPromptReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := p.current.Load()
-	for _, v := range []string{"", "# Nookonaut v1\n", "wrong format", builtin + strings.Repeat("x", 65536)} {
+	for _, v := range []string{"", "# Nookonaut v1\n", "wrong format", builtin + strings.Repeat("x", 65536), builtin + strings.Repeat("\r\n", 33000)} {
 		update(v)
 		if p.load() == nil || p.current.Load() != start {
 			t.Fatal("bad edit replaced good prompt")
@@ -126,5 +126,29 @@ func TestModelHTTP(t *testing.T) {
 		if _, err := newChat("http://example.org/api", "", "test", mode); err == nil {
 			t.Fatalf("permitted %s", mode)
 		}
+	}
+}
+
+func TestTurnPinsPrompt(t *testing.T) {
+	var p prompts
+	if err := p.load(); err != nil {
+		t.Fatal(err)
+	}
+	job := task{phone: device{Camera: true}, prompt: p.current.Load()}
+	job.capture = func(context.Context) []byte {
+		p.current.Store(&prompt{text: "updated"})
+		return []byte("frame")
+	}
+	job.engine = fake(func(_ context.Context, active *prompt, in input, _ [][]byte) ([]byte, error) {
+		if active.text != builtin {
+			t.Fatal("mid-turn change")
+		}
+		if len(in.Frames) == 0 {
+			return []byte(observe), nil
+		}
+		return []byte(answer), nil
+	})
+	if !job.run(t.Context(), "看看").remember || p.current.Load().text != "updated" {
+		t.Fatal("failed to exercise reload")
 	}
 }

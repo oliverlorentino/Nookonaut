@@ -33,7 +33,8 @@ func newChat(endpoint, key, name, mode string) (*chat, error) {
 	switch mode {
 	case "local":
 		ip := net.ParseIP(u.Hostname())
-		if u.Scheme != "http" && u.Scheme != "https" || !(ip.IsLoopback() || ip.IsPrivate() || u.Hostname() == "localhost" || u.Hostname() == "host.docker.internal") {
+		local := ip.IsLoopback() || ip.IsPrivate() || u.Hostname() == "localhost" || u.Hostname() == "host.docker.internal"
+		if !local || (u.Scheme != "http" && u.Scheme != "https") {
 			return nil, errors.New("local model must use loopback, host.docker.internal or a private IP")
 		}
 	case "cloud":
@@ -46,7 +47,12 @@ func newChat(endpoint, key, name, mode string) (*chat, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
 	tr.MaxConnsPerHost = 4
-	return &chat{endpoint, key, name, mode == "cloud", &http.Client{Transport: tr, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	client := &http.Client{
+		Transport:     tr,
+		Timeout:       15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return &chat{endpoint: endpoint, key: key, name: name, cloud: mode == "cloud", client: client}, nil
 }
 
 const contract = `

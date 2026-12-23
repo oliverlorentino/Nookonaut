@@ -63,6 +63,7 @@ func (p packet) validJPEG() bool {
 	_, err = jpeg.Decode(bytes.NewReader(p.Data))
 	return err == nil
 }
+
 func (s *session) media(c *websocket.Conn) {
 	c.SetReadLimit(2 << 20)
 	for {

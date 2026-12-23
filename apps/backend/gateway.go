@@ -63,7 +63,9 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	g.mu.Lock()
 	s := g.active
-	if !matches(filepath.Join(g.dir, "device"), key) || (channel == "media" && (s == nil || sid != s.id || s.ctx.Err() != nil)) || (channel == "control" && s != nil && s.id == sid) {
+	invalidMedia := channel == "media" && (s == nil || sid != s.id || s.ctx.Err() != nil)
+	duplicateControl := channel == "control" && s != nil && s.id == sid
+	if invalidMedia || duplicateControl || !matches(filepath.Join(g.dir, "device"), key) {
 		g.mu.Unlock()
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -150,7 +152,6 @@ type packet struct {
 }
 
 func read(ctx context.Context, c *websocket.Conn, id uuid.UUID, timeout time.Duration) (packet, error) {
-
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	_, data, err := c.Read(ctx)

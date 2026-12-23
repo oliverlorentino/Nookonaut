@@ -52,6 +52,7 @@ func strict(raw []byte, dst any) bool {
 	d.DisallowUnknownFields()
 	return d.Decode(dst) == nil && d.Decode(new(any)) == io.EOF
 }
+
 func validText(s string, max int) bool {
 	return strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= max
 }
