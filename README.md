@@ -23,6 +23,7 @@ Nookonaut 是一个在室内移动、观察、对话和记忆的机器人项目�
 | --- | --- |
 | 首版给谁用，做到什么程度 | [产品需求 PRD](docs/PRD.md) |
 | 第一次怎么找路，第二次怎么记住，模型能调用哪些工具 | [Go 详细架构 · Agent Loop、记忆和 18 个工具](docs/agent-runtime.md) |
+| 任务拆多细，什么时候拍照、用算法或交给模型 | [动作检查与视觉取样](docs/action-and-vision.md) |
 | 努克怎样判断什么值得记，记错了怎么改，什么时候忘 | [记忆系统设计 · 从找钥匙说起](docs/memory.md) |
 | Go 后端怎样听懂请求、找杯子和验证结果 | [Go 后端设计与实车评测](docs/go-backend.md) |
 | 手机、电脑、小车之间怎样协作 | [系统架构与数据流](docs/architecture.md) |
