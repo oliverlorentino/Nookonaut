@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"fmt"
 	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/memory"
 	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/motion"
 	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/sim"
@@ -242,7 +242,7 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 	}()
 	bad := func() outcome {
 		if side {
-			return t.pause(old, "没听清，原任务先暂停。")
+			return outcome{text: "没听清，原任务先暂停。"}
 		}
 		return t.complete(failed, "这次没有得到可靠的结果，请换个说法再试。")
 	}
@@ -331,12 +331,14 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 		}
 		// The decision and the proposed plan are one unit. A tool withdrawn
 		// by the new intent must not execute on the previous capabilities.
-		r.in.Available = t.available(r, r.in.Remaining)
+		offered := r.in.Available
+		r.in.Available = slices.DeleteFunc(t.available(r, r.in.Remaining), func(n string) bool { return !slices.Contains(offered, n) })
 		if d.Assessment != nil {
 			if !slices.Contains([]string{"found", "empty", "unknown"}, d.Assessment.Target) || !validText(d.Assessment.Entity, 40) || len([]rune(d.Assessment.Place)) > 40 || d.Assessment.Frame == "" || d.Assessment.Frame != r.requiredFrame {
 				return bad()
 			}
 			r.assessment = d.Assessment
+			t.noteObservation(r)
 		}
 		r.current = event{Task: t.plan.ID, Revision: t.plan.Revision, Step: step, Tool: tag.Kind, State: t.plan.State}
 		if t.trace != nil && tag.Kind != "call" {
@@ -344,51 +346,11 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 		}
 		switch tag.Kind {
 		case "answer":
-			if !validArgs(tag.Kind, d.Decision) {
-				return bad()
+			result, retry := t.answer(ctx, r, d.Decision, side)
+			if retry {
+				continue
 			}
-			var a struct {
-				Text, Outcome string
-				Evidence      []string
-			}
-			if !strict(d.Decision, &struct {
-				Kind, Text, Outcome string
-				Evidence            []string
-			}{}) || json.Unmarshal(d.Decision, &a) != nil {
-				return bad()
-			}
-			if (a.Outcome == "success" || has(a.Text, "我看到", "还在", "已找到", "就在")) && t.needsFrame(a.Text) && r.requiredFrame == "" {
-				// A direct but ungrounded visual claim is discarded, never read aloud.
-				if step < maxSteps && slices.Contains(r.in.Available, "observe") && t.observe(ctx, r) {
-					t.mark(checking, "已补取现场画面")
-					continue
-				}
-				return t.complete(failed, "没有新的可用画面，无法确认现场。")
-			}
-			if !t.safeClaim(r, a.Text, a.Outcome, a.Evidence) || !validText(a.Text, 2000) || !t.supported(r, a.Outcome, a.Evidence) {
-				return bad()
-			}
-			if side {
-				return outcome{text: a.Text}
-			}
-			if a.Outcome == "partial" && r.assessment != nil && r.assessment.Target == "empty" && slices.Contains(a.Evidence, r.requiredFrame) {
-				t.retainObservation(r)
-			}
-			if a.Outcome == "success" {
-				t.retainObservation(r)
-				if t.durable && invalidate(text) && r.changed {
-					a.Text = "本次会话已不再使用这条记录。长期记录还没有删除。"
-				}
-				if t.plan.Intent == "memory" && !t.durable {
-					if t.clearHistory {
-						a.Text = "已更新本次会话的记录。长期记忆未开启。"
-					} else {
-						a.Text = "我会在本次会话中记住，断开后不会保留。"
-					}
-				}
-				return t.complete(succeeded, a.Text)
-			}
-			return t.complete(phase(a.Outcome), a.Text)
+			return result
 		case "ask_user":
 			if !validArgs(tag.Kind, d.Decision) {
 				return bad()
@@ -451,6 +413,9 @@ func (t *task) supported(r *run, status string, refs []string) bool {
 		}
 	}
 	if status != "success" {
+		if r.requiredFrame != "" && len(refs) > 0 && !slices.Contains(refs, r.requiredFrame) {
+			return false
+		}
 		return true
 	}
 	if r.requiredFrame != "" && !slices.Contains(refs, r.requiredFrame) {
@@ -488,6 +453,11 @@ func (t *task) supported(r *run, status string, refs []string) bool {
 				return false
 			}
 		case "history":
+			for _, h := range r.in.Hints {
+				if h.Use == "clarify" && slices.Contains(refs, h.ID) {
+					return false
+				}
+			}
 			if !slices.ContainsFunc(refs, func(s string) bool { return strings.HasPrefix(s, "H") || strings.HasPrefix(s, "M") }) {
 				return false
 			}
@@ -503,13 +473,16 @@ func (t *task) supported(r *run, status string, refs []string) bool {
 // These checks complement typed evidence. They cannot judge arbitrary free
 // text, so never promote an answer to a fact without a separate assessment.
 func (t *task) safeClaim(r *run, text, status string, refs []string) bool {
+	if (t.plan.Intent == "history" || t.plan.Intent == "locate") && has(text, "现在还在", "现在就在", "目前就在", "现在在", "目前在") {
+		return false
+	}
 	if has(text, "已经到达", "已到达", "我到达了", "已经走到", "我已到", "我已经到了", "我到了") &&
 		(r.action == "" || !slices.Contains(refs, r.action) || status != "success") {
 		return false
 	}
 	if has(text, "我看到", "我看见", "我找到了", "还在", "就在", "画面中有", "镜头里有") && !has(text, "无法确认", "不确定", "没法确认", "不知道", "不能确认", "看不清") {
 		if t.plan.Intent == "history" || t.plan.Intent == "locate" {
-			return !has(text, "现在还在", "现在就在", "目前就在", "现在在", "目前在")
+			return true
 		}
 		if r.requiredFrame == "" || !slices.Contains(refs, r.requiredFrame) {
 			return false
@@ -522,4 +495,48 @@ func (t *task) safeClaim(r *run, text, status string, refs []string) bool {
 		return false
 	}
 	return true
+}
+
+// answer returns retry only when Go obtained genuinely new evidence.
+func (t *task) answer(ctx context.Context, r *run, raw json.RawMessage, side bool) (outcome, bool) {
+	fail := func(msg string) (outcome, bool) { return t.complete(failed, msg), false }
+	const invalid = "这次没有得到可靠的结果，请换个说法再试。"
+	var a struct {
+		Kind, Text, Outcome string
+		Evidence            []string
+	}
+	if !validArgs("answer", raw) || !strict(raw, &a) || !validText(a.Text, 2000) {
+		return fail(invalid)
+	}
+	if (a.Outcome == "success" || has(a.Text, "我看到", "还在", "已找到", "就在")) && t.needsFrame(a.Text) && r.requiredFrame == "" {
+		if slices.Contains(r.in.Available, "observe") && t.observe(ctx, r) {
+			t.mark(checking, "已补取现场画面")
+			return outcome{}, true
+		}
+		return fail("没有新的可用画面，无法确认现场。")
+	}
+	if !t.safeClaim(r, a.Text, a.Outcome, a.Evidence) || !t.supported(r, a.Outcome, a.Evidence) {
+		return fail(invalid)
+	}
+	if side {
+		return outcome{text: a.Text}, false
+	}
+	if a.Outcome == "partial" && r.assessment != nil && r.assessment.Target == "empty" && slices.Contains(a.Evidence, r.requiredFrame) {
+		t.retainObservation(r)
+	}
+	if a.Outcome != "success" {
+		return t.complete(phase(a.Outcome), a.Text), false
+	}
+	t.retainObservation(r)
+	if t.durable && invalidate(r.in.Text) && r.changed {
+		a.Text = "本次会话已不再使用这条记录。长期记录还没有删除。"
+	}
+	if t.plan.Intent == "memory" && !t.durable {
+		if t.clearHistory {
+			a.Text = "已更新本次会话的记录。长期记忆未开启。"
+		} else {
+			a.Text = "我会在本次会话中记住，断开后不会保留。"
+		}
+	}
+	return t.complete(succeeded, a.Text), false
 }

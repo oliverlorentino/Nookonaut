@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	_ "github.com/lib/pq"
 	"time"
+
+	_ "github.com/lib/pq"
 )
 
 var ErrStale = errors.New("memory revision changed")
@@ -33,6 +34,7 @@ func Open(ctx context.Context, dsn, home string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(6)
 	_, err = db.ExecContext(ctx, `
+ SELECT pg_advisory_xact_lock(62724413);
  CREATE TABLE IF NOT EXISTS nook_scopes (
  home_id text NOT NULL, scope_id text NOT NULL, version bigint NOT NULL DEFAULT 0,
  PRIMARY KEY(home_id,scope_id));

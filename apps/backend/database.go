@@ -3,9 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/memory"
 	"os"
 	"time"
+
+	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/memory"
 )
 
 func database(parent context.Context) (*memory.Store, error) {
@@ -14,7 +15,7 @@ func database(parent context.Context) (*memory.Store, error) {
 	return memory.Open(ctx, os.Getenv("NOOK_DATABASE_URL"), env("NOOK_HOME_ID", "home"))
 }
 func erase(args []string) error {
-	if len(args) != 2 && (len(args) != 1 || args[0] != "all") {
+	if (len(args) != 2 || args[0] == "all") && (len(args) != 1 || args[0] != "all") {
 		return fmt.Errorf("usage: nookd erase all | erase fact|task|entity ID")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

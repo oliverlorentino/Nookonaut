@@ -3,12 +3,13 @@ package memory
 
 import (
 	"cmp"
-	"github.com/google/uuid"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
 )
 
 const day = 24 * time.Hour

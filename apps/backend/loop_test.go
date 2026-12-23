@@ -394,3 +394,14 @@ func TestSimulatedNoProgressAndArrivalProof(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+func TestInterruptedObservationIsProgressOnly(t *testing.T) {
+	j := task{engine: scripted(t, assessed("F1", "empty", ask)), phone: device{Camera: true}, capture: func(context.Context) []byte { return testJPEG() }}
+	j.run(t.Context(), "看看蓝杯")
+	if j.plan.State != waitingUser || !strings.Contains(asJSON(j.plan.Progress), "茶几") {
+		t.Fatal(j.plan)
+	}
+	k := task{prior: j.plan.snapshot(), engine: scripted(t, envelope("amend", answer))}
+	if out := k.run(t.Context(), "是蓝杯"); out.remember || k.plan.State == succeeded {
+		t.Fatal("reused F1", out)
+	}
+}

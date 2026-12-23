@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/memory"
-	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/motion"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/memory"
+	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/motion"
 )
 
 func (t *task) committable() bool {

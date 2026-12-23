@@ -10,7 +10,7 @@ type Postgres struct{ DB *sql.DB }
 
 func (l Postgres) Claim(ctx context.Context, robot, boot string) (Record, error) {
 	r := Record{Robot: robot, Boot: boot, State: Unknown}
-	if _, err := l.DB.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS motion_guard (
+	if _, err := l.DB.ExecContext(ctx, `SELECT pg_advisory_xact_lock(62724414); CREATE TABLE IF NOT EXISTS motion_guard (
  robot_id text PRIMARY KEY, boot_id text NOT NULL, generation bigint NOT NULL,
  operation_id text NOT NULL, state text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		return r, err

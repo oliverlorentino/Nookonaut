@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"image/jpeg"
 	"math"
+	"slices"
+	"strings"
 	"time"
+
+	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/memory"
 )
 
 type assessment struct {
@@ -127,4 +131,29 @@ func (t *task) frameLimit() int {
 		return 6
 	}
 	return 2
+}
+
+// Keep a bounded progress note for interruptions. It carries no reusable
+// evidence ID and cannot satisfy the next turn's fresh-frame requirement.
+func (t *task) noteObservation(r *run) {
+	a := r.assessment
+	if t.plan.Private || !validText(a.Place, 40) || memory.Sensitive(a.Place+a.Entity) || !strings.Contains(t.plan.Request, a.Entity) {
+		return
+	}
+	if t.world != nil && !strings.Contains(r.frames[len(r.frames)-1].Scene, a.Place) {
+		return
+	}
+	status := "未看清"
+	if a.Clear {
+		if a.Target == "empty" {
+			status = "可见范围未发现"
+		}
+		if a.Target == "found" && (t.world == nil || strings.Contains(r.frames[len(r.frames)-1].Scene, a.Entity)) {
+			status = "当时看到"
+		}
+	}
+	note := a.Place + "，" + status + a.Entity
+	if !slices.Contains(t.plan.Progress, note) {
+		t.mark(checking, note)
+	}
 }

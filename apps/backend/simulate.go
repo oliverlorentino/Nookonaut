@@ -6,14 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/memory"
-	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/motion"
-	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/sim"
 	"io"
 	"os"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/memory"
+	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/motion"
+	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/sim"
 )
 
 // gridPolicy is the offline reference planner. It only sees what the live model
