@@ -80,7 +80,12 @@ func TestPauseAmendSideReplaceAndHardStop(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.text, func(t *testing.T) {
-			j := task{prior: old.snapshot(), engine: scripted(t, tc.decision)}
+			replies := []string{tc.decision}
+			if tc.text == "水杯呢" {
+				// The first answer omitted the required relation.
+				replies = append(replies, envelope("side", direct))
+			}
+			j := task{prior: old.snapshot(), engine: scripted(t, replies...)}
 			out := j.run(t.Context(), tc.text)
 			if j.plan.State != tc.state || (j.plan.ID == old.ID) != tc.same {
 				t.Fatal(out, j.plan)

@@ -41,7 +41,8 @@ func TestToolBoundaries(t *testing.T) {
 		{"extra fields", []string{`{"kind":"call","name":"observe","arguments":{"url":"invalid"}}`}, "这次没有", false},
 		{"budget", []string{observe, observe, `{"kind":"call","name":"get_device_status","arguments":{}}`, observe}, "这次没有", false},
 		{"no camera", []string{observe}, "这次没有", false},
-		{"invalid", []string{`not JSON`}, "这次没有", false},
+		{"invalid", []string{`not JSON`, `not JSON`}, "模型回复格式", false},
+		{"repaired", []string{`not JSON`, direct}, "你好", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			step := 0
