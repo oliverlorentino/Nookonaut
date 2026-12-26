@@ -1,0 +1,52 @@
+{
+  "deck_mm": [
+    144,
+    100,
+    3
+  ],
+  "axle_mm": 128.6,
+  "wheel_mm": 48,
+  "tire_mm": 18.9,
+  "wheelbase_mm": 97.9,
+  "caster_mm": 25.4,
+  "caster_trail_mm": 9,
+  "base_g": 330,
+  "battery_mm": [
+    88.6,
+    61.6,
+    24
+  ],
+  "battery_g": 184,
+  "mount_g": 36,
+  "electronics_g": 32,
+  "orientation": "landscape",
+  "phone": "iPhone 15",
+  "phone_mm": [
+    147.6,
+    71.6,
+    7.8
+  ],
+  "phone_g": 171,
+  "phone_bottom_mm": 85,
+  "camera_pitch_deg": 10,
+  "vfov_deg": 53,
+  "encoder_ticks": 900,
+  "friction": 0.96,
+  "clearance_mm": 300,
+  "motor_stall_nm": 0.12,
+  "free_speed_mps": 1.3,
+  "tof_height_mm": 58,
+  "tof_down_deg": 0,
+  "tof_angles_deg": [
+    31,
+    0,
+    -31
+  ],
+  "tof_period_ms": 60,
+  "tof_fov_deg": 25,
+  "tof_max_mm": 2000,
+  "tof_sigma_mm": 10,
+  "gyro_bias_dps": 0.025,
+  "gyro_noise_dps": 0.12,
+  "seed": 23
+}

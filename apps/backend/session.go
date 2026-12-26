@@ -158,7 +158,7 @@ func (s *session) handle(p packet) {
 			s.send("done", fields{"turn": p.Turn})
 			return
 		}
-		ctx, cancel := context.WithTimeout(s.ctx, 25*time.Second)
+		ctx, cancel := context.WithTimeout(s.ctx, gatewayDeadline)
 		t := &turn{id: p.Turn, ctx: ctx, cancel: cancel}
 		s.current = t
 		s.send("expression.set", fields{"turn": p.Turn, "mood": "thinking"})
@@ -180,6 +180,10 @@ func (s *session) handle(p packet) {
 		go s.execute(t, job, p.Text)
 	}
 }
+
+// A looplab build wraps this method with an isolated virtual floor.
+var runGatewayTask = (*task).run
+var gatewayDeadline = 25 * time.Second
 
 func (s *session) execute(t *turn, job task, text string) {
 	// No model, database or capture work may hold the control lock.
@@ -209,7 +213,7 @@ func (s *session) execute(t *turn, job task, text string) {
 	base := job.book.Clone()
 	var out outcome
 	if err == nil {
-		out = job.run(t.ctx, text)
+		out = runGatewayTask(&job, t.ctx, text)
 		if job.durable && t.ctx.Err() == nil {
 			ctx, cancel := context.WithTimeout(t.ctx, 2*time.Second)
 			if job.committable() && job.book.Changed {

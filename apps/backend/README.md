@@ -44,6 +44,12 @@ docker compose exec -T nookd /nookd pair
 
 ## 模型和提示词
 
+[模型输出标准化](model_output.go)在模型返回后、修改任务或调工具之前执行。推荐输出 `{"decision":{"kind":"answer","outcome":"success","text":"左边是红色圆形，右边是蓝色正方形。","evidence":["F1"]}}`。可选的 `plan` 和 `assessment` 与 `decision` 同级。
+
+- 兼容原先的单个决定。只对附带计划或视觉评估的扁平 `answer` 补齐层级，不猜测工具名、参数、动作或证据。混合两种格式、重复键、未知字段和多个 JSON 值都会被拒绝。
+- 只有 `frame_id` 和 `target=found` 的简写仅能辅助描述当前画面。必须单独引用本轮最新帧，不能据此确认找到目标、抵达地点或生成物体记忆。
+- 循环仍会核对视觉证据。工具必须同时符合原先提供的清单、更新计划后的可用清单和参数定义。标准化在 Go 进程内完成，不会多调用一次模型。
+
 | `.env` 变量 | 用法 |
 | --- | --- |
 | `NOOK_MODEL_MODE` | `off` 默认只联调。`local` 连接可信的本机或局域网服务。`cloud` 需要 HTTPS 且手机打开云端开关 |
@@ -117,3 +123,9 @@ python deploy.py --watch
 Linux 可用 `python3 deploy.py --watch`。脚本每五分钟拉取一次，电脑离线时下次再试。镜像未变且服务健康时保持运行。新镜像启动或健康检查失败时尝试恢复上一份健康镜像，不能恢复损坏的配置或卷。首次没有旧版时只报告失败。可用任务计划程序或系统服务在登录后运行这个命令。**没有启动这个脚本时，合入只会发布镜像。**
 
 只更新一次可用 `python deploy.py`。要锁定版本，在 `.env` 中设置 `NOOK_IMAGE=ghcr.io/oliverlorentino/nookd:<完整提交SHA>`。部署脚本仅更新镜像，主机的 `.env`、提示词覆盖文件和 Compose 定义由主机管理。升级会重连并清空短期上下文。
+
+### 三维探索测试
+
+普通构建包含 `internal/navigation`。Go 依据编码器、陀螺仪和三路测距估算位姿、更新地图。模型用 rotate、move_distance 指定下一步，也可以用 get_map 请求可选路线，再显式调用 navigate_to。[行动协议](../../docs/agent-motion.md) 说明拒绝和停稳规则，`dispatch.go` 核对动作与停止回执，`atlas.go` 连接可选的本地虚拟底盘。未设置 `NOOK_BASE_SOCKET` 时不连接底盘。这个适配器仅用于本机同步测试，不能连接实车。
+
+[三维物理测试与复现说明](../../tools/atlas/README.md) 包含测试入口、协议和限制。[旧版二维测试](../../tools/looplab/README.md) 仍使用单独的构建标签。在线测试会向模型发送合成图像。`NOOK_MODEL_USE_ENV_PROXY=1` 启用云模型代理。`NOOK_DEEPSEEK_FAST=1` 仅在 DeepSeek 官方地址和 deepseek-flash 组合下关闭思考模式。

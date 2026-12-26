@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -143,38 +142,19 @@ func startPlan(text string) *Plan {
 }
 
 type proposal struct {
+	Focus    string   `json:"focus,omitempty"`
 	Relation string   `json:"relation"` // resume, amend, replace, side, wait, cancel
 	Intent   string   `json:"intent"`
 	Goal     string   `json:"goal"`
 	Scope    string   `json:"scope"`
 	Steps    []string `json:"subgoals"`
 }
-type decision struct {
-	Plan       *proposal       `json:"plan,omitempty"`
-	Assessment *assessment     `json:"assessment,omitempty"`
-	Decision   json.RawMessage `json:"decision"`
-}
 
-func decodeDecision(raw []byte) (decision, bool) {
-	var d decision
-	var probe map[string]json.RawMessage
-	if json.Unmarshal(raw, &probe) != nil || probe == nil {
-		return d, false
-	}
-	if _, wrapped := probe["decision"]; wrapped {
-		if !strict(raw, &d) {
-			return d, false
-		}
-	} else {
-		d.Decision = raw
-	}
-	return d, len(d.Decision) > 0
-}
 func (p *Plan) revise(a *proposal) bool {
 	if a == nil {
 		return true
 	}
-	if len(a.Steps) > 6 || len([]rune(a.Goal)) > 160 || len([]rune(a.Scope)) > 80 {
+	if len([]rune(a.Focus)) > 120 || len(a.Steps) > 6 || len([]rune(a.Goal)) > 160 || len([]rune(a.Scope)) > 80 {
 		return false
 	}
 	for _, step := range a.Steps {

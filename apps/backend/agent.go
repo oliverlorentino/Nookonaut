@@ -13,6 +13,7 @@ import (
 
 	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/memory"
 	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/motion"
+	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/navigation"
 	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/sim"
 )
 
@@ -23,17 +24,25 @@ type exchange struct {
 	Reply string    `json:"reply"`
 }
 type input struct {
-	Text        string       `json:"text"`
-	Recent      []exchange   `json:"recent"`
-	Available   []string     `json:"available"`
-	Remaining   int          `json:"steps_left"`
-	Frames      []string     `json:"frames"`
-	Results     []any        `json:"results"`
-	Plan        *Plan        `json:"task"`
-	Interrupted *Plan        `json:"interrupted,omitempty"`
-	Hints       []memory.Hit `json:"memory,omitempty"`
-	Durable     bool         `json:"long_term"`
-	Simulated   bool         `json:"grid_simulation"`
+	Motion      map[string]any `json:"motion_state,omitempty"`
+	Text        string         `json:"text"`
+	Recent      []exchange     `json:"recent"`
+	Available   []string       `json:"available"`
+	Remaining   int            `json:"steps_left"`
+	Frames      []string       `json:"frames"`
+	Results     []any          `json:"results"`
+	Plan        *Plan          `json:"task"`
+	Interrupted *Plan          `json:"interrupted,omitempty"`
+	Hints       []memory.Hit   `json:"memory,omitempty"`
+	Durable     bool           `json:"long_term"`
+	Search      *searchOptions `json:"search_options,omitempty"`
+	Simulated   bool           `json:"grid_simulation"`
+}
+type searchOptions struct {
+	Checked    []string               `json:"checked"`
+	Correction string                 `json:"format_reminder,omitempty"`
+	Here       string                 `json:"current_place"`
+	Next       []navigation.Candidate `json:"unvisited"`
 }
 type device struct {
 	Lens    string   `json:"lens"`
@@ -43,6 +52,14 @@ type device struct {
 type outcome struct {
 	text     string
 	remember bool
+}
+type platform interface {
+	Begin(string)
+	Ready() bool
+	Viewpoints() []navigation.Candidate
+	Place() string
+	Stop()
+	Call(context.Context, string, json.RawMessage) navigation.Result
 }
 type task struct {
 	fresh        func(context.Context) bool
@@ -55,7 +72,7 @@ type task struct {
 	capture      func(context.Context) []byte
 	prior, plan  *Plan
 	checkpoint   func(*Plan)
-	world        *sim.World
+	world        platform
 	book         memory.Book
 	durable      bool
 	clearHistory bool
@@ -75,6 +92,10 @@ type event struct {
 	State     phase   `json:"state"`
 }
 type run struct {
+	reviewID      string
+	focus         string
+	focusFrom     string
+	viewNotes     map[string]string
 	current       event
 	in            input
 	evidence      map[string]bool
@@ -185,8 +206,8 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 	}
 	old := t.prior
 	if t.world != nil {
-		if t.plan.Intent == "search" {
-			for _, view := range t.world.Views {
+		if w, ok := t.world.(*sim.World); ok && t.plan.Intent == "search" {
+			for _, view := range w.Views {
 				if view.Area != "" && strings.Contains(text, view.Area) {
 					t.plan.Scope = view.Area
 					break
@@ -203,7 +224,7 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 				return t.complete(failed, "无法确认动作状态。")
 			}
 			t.guard = g
-			if t.world.Ready() && g.Arm(ctx, t.plan.ID, true, true) != nil {
+			if _, grid := t.world.(*sim.World); grid && t.world.Ready() && g.Arm(ctx, t.plan.ID, true, true) != nil {
 				return t.complete(failed, "模拟设备未就绪。")
 			}
 		}
@@ -235,6 +256,8 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 		maxSteps = 20
 	}
 	side := false
+	finalRetry := false
+	motionRetry := false
 	defer func() {
 		if side && t.plan != nil && t.plan.State != cancelled {
 			out = t.pause(old, out.text)
@@ -261,11 +284,55 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 		t.plan.Decisions++
 		r.in.Remaining = min(maxSteps+1-step, 21-t.plan.Decisions)
 		r.in.Plan = t.plan.snapshot()
+		r.in.Search = nil
+		if b, ok := t.world.(*navigation.Controller); ok {
+			if t.capture != nil && (t.plan.Intent == "search" || t.plan.Intent == "navigate") {
+				if !t.plan.NoMotion && !unresolved && b.Ready() {
+					_ = b.Preflight(ctx)
+				}
+				r.in.Motion = b.Snapshot()
+				if r.requiredFrame != "" && b.Ready() && !t.plan.NoMotion {
+					r.in.Motion["spatial"] = b.Spatial()
+					if r.focus != "" {
+						r.in.Motion["agent_focus"] = fields{"from_frame": r.focusFrom, "objective": r.focus}
+					}
+					if len(r.viewNotes) > 0 {
+						r.in.Motion["prior_visual_hypotheses"] = r.viewNotes
+					}
+				}
+				if r.lowDetail() {
+					r.in.Motion["image_quality"] = "low_detail"
+					r.in.Motion["max_forward_m"] = 0.0
+				}
+				r.in.Motion["frames_left"] = t.frameLimit() - len(r.frames)
+				if r.action != "" {
+					r.in.Motion["latest_action_id"] = r.action
+				}
+			}
+		} else if t.world != nil && t.capture != nil && t.plan.Intent == "search" {
+			r.in.Search = &searchOptions{Here: t.world.Place(), Next: []navigation.Candidate{}}
+			for _, f := range r.frames {
+				if f.Place != "" {
+					r.in.Search.Checked = append(r.in.Search.Checked, f.Place)
+				}
+			}
+			if finalRetry {
+				r.in.Search.Correction = "上次输出不符合协议。本次只返回 assessment 和 decision，不写 plan 或工具。只引用最新 F 和对应 A，不引用历史。不能确认时用 partial。"
+			}
+			if !t.plan.NoMotion && t.world.Ready() && len(r.frames) < t.frameLimit() && r.in.Remaining > 1 {
+				r.in.Search.Next = append(r.in.Search.Next, t.world.Viewpoints()...)
+			}
+		}
 		r.in.Available = t.available(r, r.in.Remaining)
+		if finalRetry {
+			r.in.Available = []string{}
+		}
 		if t.fresh != nil && !t.fresh(ctx) {
 			return t.complete(failed, "记忆已变化，请重新提问。")
 		}
-		raw, err := t.engine.decide(ctx, t.prompt, r.in, r.imgs)
+		modelInput, attachments := r.forModel()
+		raw, err := t.engine.decide(ctx, t.prompt, modelInput, attachments)
+		r.reviewID = ""
 		if ctx.Err() != nil {
 			return outcome{}
 		}
@@ -275,15 +342,27 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 			}
 			return t.complete(failed, "我暂时连不上模型，请检查模型服务和设置。")
 		}
-		d, ok := decodeDecision(raw)
-		var tag struct{ Kind string }
-		if !ok || json.Unmarshal(d.Decision, &tag) != nil {
+		d, ok := normalizeDecision(raw, r.in.Available)
+		missingReceipt := r.in.Motion != nil && d.Kind == "answer" && d.Answer.Outcome == "success" && r.action != "" && !slices.Contains(d.Answer.Evidence, r.action)
+		badSight := r.lowDetail() && (d.Assessment != nil && (d.Assessment.Clear || d.Assessment.Target == "found") || d.Kind == "answer" && d.Answer.Outcome == "success")
+		if !ok || !d.matchesFrame(r) || missingReceipt || badSight {
+			if r.in.Motion != nil && !motionRetry && !unresolved && !side && step > 1 && r.in.Remaining > 1 && r.requiredFrame != "" {
+				motionRetry = true
+				r.in.Results = append(r.in.Results, fields{"protocol_error": "上一轮响应无效，未执行。重新根据最新图和 available 决定。调用时可只返回 decision。assessment.target 只能是 found/empty/unknown。请重新看最新图，别沿用猜测。成功须同时引用最新帧与已有的 latest_action_id。"})
+				continue
+			}
+			// A malformed final answer cannot authorize a tool or write a
+			// fact. Request one fresh response with all tools withdrawn.
+			if !finalRetry && !unresolved && step > 1 && r.in.Remaining > 1 && r.in.Search != nil && len(r.in.Search.Next) == 0 && r.requiredFrame != "" {
+				finalRetry = true
+				continue
+			}
 			if unresolved {
 				return t.pause(old, "没有听清，原任务先暂停。")
 			}
 			return bad()
 		}
-		if step == 1 && tag.Kind == "ignore" && strict(d.Decision, &tag) {
+		if step == 1 && d.Kind == "ignore" {
 			return t.pause(old, "")
 		}
 		if unresolved && d.Plan != nil {
@@ -326,6 +405,11 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 		} else if !t.plan.revise(d.Plan) {
 			return bad()
 		}
+		// This note is owned by the model and expires with the run.
+		// It cannot select an action, change permissions or prove success.
+		if r.in.Motion != nil && !t.plan.Private && r.requiredFrame != "" && d.Plan != nil && validText(d.Plan.Focus, 120) && !memory.Sensitive(d.Plan.Focus) && r.focus != d.Plan.Focus {
+			r.focus, r.focusFrom = d.Plan.Focus, r.requiredFrame
+		}
 		if t.world != nil && prevScope != t.plan.Scope {
 			t.world.Begin(t.plan.Scope)
 		}
@@ -333,32 +417,45 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 		// by the new intent must not execute on the previous capabilities.
 		offered := r.in.Available
 		r.in.Available = slices.DeleteFunc(t.available(r, r.in.Remaining), func(n string) bool { return !slices.Contains(offered, n) })
+		if d.SceneFrame != "" && t.plan.Intent != "dialogue" && t.plan.Intent != "observe" {
+			return bad()
+		}
 		if d.Assessment != nil {
-			if !slices.Contains([]string{"found", "empty", "unknown"}, d.Assessment.Target) || !validText(d.Assessment.Entity, 40) || len([]rune(d.Assessment.Place)) > 40 || d.Assessment.Frame == "" || d.Assessment.Frame != r.requiredFrame {
+			if r.in.Search != nil && d.Assessment.Clear && d.Assessment.Place != r.in.Search.Here {
 				return bad()
 			}
 			r.assessment = d.Assessment
+			if r.in.Motion != nil && !r.lowDetail() && !t.plan.Private && validText(d.Assessment.Place, 40) && !memory.Sensitive(d.Assessment.Place) {
+				if r.viewNotes == nil {
+					r.viewNotes = map[string]string{}
+				}
+				r.viewNotes[d.Assessment.Frame] = d.Assessment.Place
+			}
 			t.noteObservation(r)
+			// An old sighting that we explicitly rechecked should not remain
+			// the top clue if the search eventually ends at a different stop.
+			if r.in.Search != nil && d.Assessment.Target == "empty" && d.Assessment.Clear {
+				for _, h := range r.in.Hints {
+					if h.Use == "clue" && h.Entity == d.Assessment.Entity && h.Place == d.Assessment.Place {
+						t.retainObservation(r)
+						break
+					}
+				}
+			}
 		}
-		r.current = event{Task: t.plan.ID, Revision: t.plan.Revision, Step: step, Tool: tag.Kind, State: t.plan.State}
-		if t.trace != nil && tag.Kind != "call" {
+		r.current = event{Task: t.plan.ID, Revision: t.plan.Revision, Step: step, Tool: d.Kind, State: t.plan.State}
+		if t.trace != nil && d.Kind != "call" {
 			t.trace(r.current)
 		}
-		switch tag.Kind {
+		switch d.Kind {
 		case "answer":
-			result, retry := t.answer(ctx, r, d.Decision, side)
+			result, retry := t.answer(ctx, r, d.Answer, side)
 			if retry {
 				continue
 			}
 			return result
 		case "ask_user":
-			if !validArgs(tag.Kind, d.Decision) {
-				return bad()
-			}
-			var a struct{ Question, Missing string }
-			if json.Unmarshal(d.Decision, &a) != nil || !validText(a.Question, 160) || !validText(a.Missing, 80) {
-				return bad()
-			}
+			a := d.Ask
 			if side {
 				return outcome{text: a.Question}
 			}
@@ -366,8 +463,8 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 			t.plan.Missing = a.Missing
 			return t.complete(waitingUser, a.Question)
 		case "call":
-			c, err := decodeCall(d.Decision, r.in.Available)
-			if err != nil {
+			c := d.Call
+			if !slices.Contains(r.in.Available, c.Name) {
 				return bad()
 			}
 			if c.Name == "stop" {
@@ -412,6 +509,9 @@ func (t *task) supported(r *run, status string, refs []string) bool {
 			return false
 		}
 	}
+	if status == "success" && r.lowDetail() {
+		return false
+	}
 	if status != "success" {
 		if r.requiredFrame != "" && len(refs) > 0 && !slices.Contains(refs, r.requiredFrame) {
 			return false
@@ -426,7 +526,7 @@ func (t *task) supported(r *run, status string, refs []string) bool {
 		case "fresh_frame":
 			if t.plan.Intent == "search" {
 				a := r.assessment
-				if a == nil || a.Target != "found" || !a.Clear || !validText(a.Place, 40) || !strings.Contains(t.plan.Request, a.Entity) || t.world != nil && !strings.Contains(r.frames[len(r.frames)-1].Scene, a.Entity) {
+				if a == nil || a.Target != "found" || !a.Clear || !validText(a.Place, 40) || !strings.Contains(t.plan.Request, a.Entity) || t.scriptedScene() && !strings.Contains(r.frames[len(r.frames)-1].Scene, a.Entity) {
 					return false
 				}
 			}
@@ -442,7 +542,7 @@ func (t *task) supported(r *run, status string, refs []string) bool {
 				if a == nil || !a.Clear || a.Target != "found" || !validText(a.Place, 40) || !strings.Contains(r.frames[len(r.frames)-1].Scene, a.Place) || !strings.Contains(t.plan.Request, a.Entity) || !strings.Contains(r.frames[len(r.frames)-1].Scene, a.Entity) {
 					return false
 				}
-			} else if t.world == nil || t.world.Position != t.world.Origin {
+			} else if w, ok := t.world.(*sim.World); !ok || w.Position != w.Origin {
 				return false
 			}
 			if !slices.Contains(refs, r.action) || !t.world.Ready() {
@@ -498,18 +598,11 @@ func (t *task) safeClaim(r *run, text, status string, refs []string) bool {
 }
 
 // answer returns retry only when Go obtained genuinely new evidence.
-func (t *task) answer(ctx context.Context, r *run, raw json.RawMessage, side bool) (outcome, bool) {
+func (t *task) answer(ctx context.Context, r *run, a modelAnswer, side bool) (outcome, bool) {
 	fail := func(msg string) (outcome, bool) { return t.complete(failed, msg), false }
 	const invalid = "这次没有得到可靠的结果，请换个说法再试。"
-	var a struct {
-		Kind, Text, Outcome string
-		Evidence            []string
-	}
-	if !validArgs("answer", raw) || !strict(raw, &a) || !validText(a.Text, 2000) {
-		return fail(invalid)
-	}
 	if (a.Outcome == "success" || has(a.Text, "我看到", "还在", "已找到", "就在")) && t.needsFrame(a.Text) && r.requiredFrame == "" {
-		if slices.Contains(r.in.Available, "observe") && t.observe(ctx, r) {
+		if r.in.Motion == nil && slices.Contains(r.in.Available, "observe") && t.observe(ctx, r) {
 			t.mark(checking, "已补取现场画面")
 			return outcome{}, true
 		}
@@ -539,4 +632,26 @@ func (t *task) answer(ctx context.Context, r *run, raw json.RawMessage, side boo
 		}
 	}
 	return t.complete(succeeded, a.Text), false
+}
+
+// All poses stay accessible. Large photos are bounded to two recent
+// views plus an older view explicitly requested by the agent.
+func (r *run) forModel() (input, [][]byte) {
+	in := r.in
+	spatial, ok := in.Motion["spatial"].(navigation.Spatial)
+	if !ok || len(r.imgs) <= 2 || len(r.imgs) != len(in.Frames) || len(spatial.Views) != len(r.imgs) {
+		return in, r.imgs
+	}
+	n := len(r.imgs)
+	ids := []int{n - 2, n - 1}
+	if i := slices.Index(in.Frames, r.reviewID); i >= 0 && i < n-2 {
+		ids = append([]int{i}, ids...)
+	}
+	in.Frames = nil
+	var imgs [][]byte
+	for _, i := range ids {
+		in.Frames = append(in.Frames, r.in.Frames[i])
+		imgs = append(imgs, r.imgs[i])
+	}
+	return in, imgs
 }

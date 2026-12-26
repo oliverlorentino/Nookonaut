@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/memory"
+	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/navigation"
 )
 
 type assessment struct {
@@ -21,6 +22,8 @@ type assessment struct {
 	Clear  bool   `json:"clear"`
 }
 type frameInfo struct {
+	LowDetail  bool      `json:"low_detail,omitempty"`
+	Place      string    `json:"camera_place,omitempty"`
 	ID         string    `json:"id"`
 	Lens       string    `json:"lens"`
 	Width      int       `json:"width"`
@@ -86,14 +89,14 @@ func (t *task) observe(ctx context.Context, r *run) bool {
 		return false
 	}
 	var info frameInfo
-	if t.world != nil {
-		info.Scene = t.world.Observe()
+	if t.scriptedScene() {
+		info.Scene = t.world.(interface{ Observe() string }).Observe()
 	} else {
 		if t.capture == nil {
 			return false
 		}
 		for {
-			if ctx.Err() != nil || r.attempts >= 3 {
+			if ctx.Err() != nil || r.attempts >= t.frameLimit()+1 {
 				return false
 			}
 			r.attempts++
@@ -103,7 +106,11 @@ func (t *task) observe(ctx context.Context, r *run) bool {
 			}
 			var ok bool
 			info, ok = measure(img)
-			if ok && info.usable() {
+			// A decoded, well-exposed but textureless image is useful for
+			// orientation on the simulator. It cannot support a sighting.
+			_, physical := t.world.(*navigation.Controller)
+			info.LowDetail = physical && ok && !info.usable() && info.Brightness > 6 && info.Brightness < 249
+			if ok && (info.usable() || info.LowDetail) {
 				r.imgs = append(r.imgs, img)
 				break
 			}
@@ -113,10 +120,16 @@ func (t *task) observe(ctx context.Context, r *run) bool {
 			r.retried = true
 		}
 	}
+	if t.world != nil && !t.scriptedScene() {
+		info.Place = t.world.Place()
+	}
 	info.At = time.Now().UTC()
 	info.Lens = t.phone.Lens
 	info.ID = fmt.Sprintf("F%d", len(r.frames)+1)
 	r.frames = append(r.frames, info)
+	if b, ok := t.world.(interface{ Frame(string, int) }); ok {
+		b.Frame(info.ID, len(r.frames))
+	}
 	r.in.Frames = append(r.in.Frames, info.ID)
 	r.evidence[info.ID] = true
 	r.in.Results = append(r.in.Results, fields{"observe": info})
@@ -126,7 +139,17 @@ func (t *task) observe(ctx context.Context, r *run) bool {
 	return true
 }
 
+// Text-only grid fixtures have a scene oracle. Camera simulations must
+// use exactly the same evidence checks as a live image, with no oracle.
+func (t *task) scriptedScene() bool {
+	_, ok := t.world.(interface{ Observe() string })
+	return ok && t.capture == nil
+}
+
 func (t *task) frameLimit() int {
+	if _, ok := t.world.(interface{ Snapshot() map[string]any }); ok {
+		return 18
+	}
 	if t.world != nil {
 		return 6
 	}
@@ -135,12 +158,17 @@ func (t *task) frameLimit() int {
 
 // Keep a bounded progress note for interruptions. It carries no reusable
 // evidence ID and cannot satisfy the next turn's fresh-frame requirement.
+func (r *run) lowDetail() bool { return len(r.frames) > 0 && r.frames[len(r.frames)-1].LowDetail }
+
 func (t *task) noteObservation(r *run) {
+	if r.lowDetail() {
+		return
+	}
 	a := r.assessment
 	if t.plan.Private || !validText(a.Place, 40) || memory.Sensitive(a.Place+a.Entity) || !strings.Contains(t.plan.Request, a.Entity) {
 		return
 	}
-	if t.world != nil && !strings.Contains(r.frames[len(r.frames)-1].Scene, a.Place) {
+	if t.scriptedScene() && !strings.Contains(r.frames[len(r.frames)-1].Scene, a.Place) {
 		return
 	}
 	status := "未看清"
@@ -148,7 +176,7 @@ func (t *task) noteObservation(r *run) {
 		if a.Target == "empty" {
 			status = "可见范围未发现"
 		}
-		if a.Target == "found" && (t.world == nil || strings.Contains(r.frames[len(r.frames)-1].Scene, a.Entity)) {
+		if a.Target == "found" && (!t.scriptedScene() || strings.Contains(r.frames[len(r.frames)-1].Scene, a.Entity)) {
 			status = "当时看到"
 		}
 	}

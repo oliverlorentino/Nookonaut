@@ -83,7 +83,8 @@ func (t *task) available(r *run, remaining int) []string {
 	if remaining < 2 {
 		return names
 	}
-	if t.phone.Camera && len(r.frames) < t.frameLimit() && !slices.Contains([]string{"history", "locate", "explain", "device", "memory"}, t.plan.Intent) {
+	canObserve := r.in.Search == nil || len(r.frames) == 0 && (r.in.Search.Here != "" || len(r.in.Search.Next) == 0)
+	if canObserve && t.phone.Camera && len(r.frames) < t.frameLimit() && !slices.Contains([]string{"history", "locate", "explain", "device", "memory"}, t.plan.Intent) {
 		names = append(names, "observe")
 	}
 	if len(r.frames) > 0 {
@@ -104,7 +105,32 @@ func (t *task) available(r *run, remaining int) []string {
 	if invalidate(r.in.Text) || correction(r.in.Text) {
 		names = append(names, "forget")
 	}
-	if t.world != nil {
+	if r.in.Motion != nil && t.world != nil {
+		if t.plan.Intent != "search" && t.plan.Intent != "navigate" {
+			return names
+		}
+		if !t.world.Ready() || t.plan.NoMotion || !t.phone.Camera || r.requiredFrame == "" || len(r.frames) >= t.frameLimit() {
+			return names
+		}
+		names = append(names, "get_pose", "get_obstacles", "get_map", "rotate")
+		if r.lowDetail() {
+			return names
+		}
+		names = append(names, "move_distance")
+		if len(t.world.Viewpoints()) > 0 {
+			names = append(names, "navigate_to")
+		}
+		return names
+	}
+	if t.world != nil && r.in.Search != nil {
+		// A legacy fixed grid camera station only supports arrival at another complete viewpoint.
+		// Never offer a repeated query or a relative move with no camera view.
+		if len(r.in.Search.Next) > 0 && !t.plan.NoMotion && t.world.Ready() && len(r.frames) < t.frameLimit() {
+			names = append(names, "navigate_to")
+		}
+		return names
+	}
+	if _, grid := t.world.(interface{ Observe() string }); grid {
 		names = append(names, "get_pose", "get_obstacles", "get_map", "find_frontiers", "find_viewpoint", "get_exploration_progress")
 		if len(r.frames) < t.frameLimit() && !t.plan.NoMotion && (t.plan.Intent == "search" || t.plan.Intent == "navigate") && t.world.Ready() {
 			names = append(names, "move_distance", "rotate", "navigate_to")

@@ -1,0 +1,5 @@
+mujoco==3.3.7
+numpy==2.3.5
+pillow==13.0.0
+websockets==16.0
+PyOpenGL==4.0.0
