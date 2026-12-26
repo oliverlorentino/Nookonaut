@@ -135,7 +135,11 @@ func (c *chat) decide(ctx context.Context, p *prompt, in input, frames [][]byte)
 		Choices []struct{ Message struct{ Content string } }
 	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, 128<<10))
-	if err = dec.Decode(&reply); err != nil || len(reply.Choices) != 1 {
+	if err = dec.Decode(&reply); errors.Is(err, context.DeadlineExceeded) {
+		// A timeout may occur after the HTTP headers, while reading JSON.
+		return nil, context.DeadlineExceeded
+	}
+	if err != nil || len(reply.Choices) != 1 {
 		return nil, errors.New("invalid model response")
 	}
 	return []byte(strings.TrimSpace(reply.Choices[0].Message.Content)), nil

@@ -134,3 +134,41 @@ func TestC2AmendThenStaleChoiceDoesNotArmOldTask(t *testing.T) {
 		t.Fatal(j.plan)
 	}
 }
+
+func TestC2TimeoutOnlyRetriesInferenceAtRest(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		twice, cancel bool
+		calls         int
+	}{
+		{"recovered", false, false, 3}, {"persistent", true, false, 3}, {"cancelled", false, true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			j := station(t)
+			n := 0
+			j.engine = fake(func(_ context.Context, _ *prompt, in input, imgs [][]byte) ([]byte, error) {
+				n++
+				if n == 1 {
+					return []byte(c2Observe), nil
+				}
+				if !slices.Equal(in.Frames, []string{"F1"}) || len(imgs) != 1 || in.Plan.Decisions != n {
+					t.Fatal(in)
+				}
+				if tc.cancel {
+					cancel()
+				}
+				if n == 2 || tc.twice {
+					return nil, context.DeadlineExceeded
+				}
+				return []byte(c2Partial), nil
+			})
+			j.run(ctx, "帮我找蓝杯")
+			if n != tc.calls || j.plan.ActionsUsed != 0 || j.plan.FramesUsed != 1 ||
+				tc.twice && j.plan.State != failed || !tc.twice && !tc.cancel && j.plan.State != partial {
+				t.Fatal(n, j.plan)
+			}
+		})
+	}
+}

@@ -36,13 +36,14 @@ type Check struct {
 	At       time.Time `json:"observed_at"`
 }
 type Plan struct {
-	Checks        []Check `json:"visual_checks,omitempty"`
-	FormatRetries int     `json:"format_retries,omitempty"`
-	ActionsUsed   int     `json:"actions_used,omitempty"`
-	Focus         string  `json:"stage_focus,omitempty"`
-	FramesUsed    int     `json:"frames_used,omitempty"`
-	ExactDone     bool    `json:"exact_done,omitempty"`
-	LastStop      string  `json:"last_confirmed_stop,omitempty"`
+	TimeoutRetried bool    `json:"timeout_retried,omitempty"`
+	Checks         []Check `json:"visual_checks,omitempty"`
+	FormatRetries  int     `json:"format_retries,omitempty"`
+	ActionsUsed    int     `json:"actions_used,omitempty"`
+	Focus          string  `json:"stage_focus,omitempty"`
+	FramesUsed     int     `json:"frames_used,omitempty"`
+	ExactDone      bool    `json:"exact_done,omitempty"`
+	LastStop       string  `json:"last_confirmed_stop,omitempty"`
 
 	ID        string    `json:"id"`
 	Revision  int       `json:"revision"`

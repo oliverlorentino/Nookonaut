@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -352,16 +353,29 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 		}
 		modelInput, attachments := r.forModel()
 		raw, err := t.engine.decide(ctx, t.prompt, modelInput, attachments)
-		r.reviewID = ""
 		if ctx.Err() != nil {
 			return outcome{}
 		}
 		if err != nil {
+			// Only retry model inference on a frozen, stopped simulator.
+			// No tool result is fabricated, and no call is resubmitted.
+			if errors.Is(err, context.DeadlineExceeded) && !unresolved && !side &&
+				!t.plan.TimeoutRetried && r.in.Remaining > 1 && r.in.Motion["stop_confirmed"] == true {
+				end := t.plan.Deadline
+				if deadline, ok := ctx.Deadline(); ok && deadline.Before(end) {
+					end = deadline
+				}
+				if time.Until(end) > 16*time.Second {
+					t.plan.TimeoutRetried = true
+					continue
+				}
+			}
 			if unresolved || side {
 				return t.pause(old, "原任务已暂停，暂时连不上模型。")
 			}
 			return t.complete(failed, "我暂时连不上模型，请检查模型服务和设置。")
 		}
+		r.reviewID = ""
 		d, ok := normalizeDecision(raw, r.in.Available)
 		missingReceipt := r.in.Motion != nil && d.Kind == "answer" && d.Answer.Outcome == "success" && r.action != "" && !slices.Contains(d.Answer.Evidence, r.action)
 		badSight := r.lowDetail() && (d.Assessment != nil && (d.Assessment.Clear || d.Assessment.Target == "found") || d.Kind == "answer" && d.Answer.Outcome == "success")
