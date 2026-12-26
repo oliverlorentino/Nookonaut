@@ -111,7 +111,7 @@ func main() {
 		defer finish()
 		server.Shutdown(shutdown)
 	}()
-	log.Printf("nookd listening on %s, model=%s, no chassis", addr, mode)
+	log.Printf("nookd listening on %s, model=%s, local base adapter=%t", addr, mode, os.Getenv("NOOK_BASE_SOCKET") != "")
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}

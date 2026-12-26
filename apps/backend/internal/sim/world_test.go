@@ -130,3 +130,20 @@ func TestRejectInvalidWorld(t *testing.T) {
 		}
 	}
 }
+
+func TestDriveMustConfirmCell(t *testing.T) {
+	for _, tc := range []struct {
+		d       float64
+		stopped bool
+		reason  string
+	}{{.1, false, ""}, {.036, true, "obstacle"}, {.08, true, ""}, {math.NaN(), true, ""}} {
+		w := room(t)
+		w.Begin("厅")
+		dest := w.Viewpoints()[0]
+		w.Drive = func(context.Context, float64, float64) (float64, bool, string) { return tc.d, tc.stopped, tc.reason }
+		v := call(t, w, "navigate_to", fmt.Sprintf(`{"target_id":%q}`, dest.ID))
+		if v.Status != "blocked" || !w.Locked || w.Position != w.Origin {
+			t.Fatal(tc, v, w.Position)
+		}
+	}
+}

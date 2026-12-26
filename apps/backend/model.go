@@ -11,8 +11,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/navigation"
 )
 
 type model interface {
@@ -46,6 +50,11 @@ func newChat(endpoint, key, name, mode string) (*chat, error) {
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
+	// Managed cloud runners may require an HTTPS proxy. Never forward
+	// local model requests or their credentials through that proxy.
+	if mode == "cloud" && os.Getenv("NOOK_MODEL_USE_ENV_PROXY") == "1" {
+		tr.Proxy = http.ProxyFromEnvironment
+	}
 	tr.MaxConnsPerHost = 4
 	client := &http.Client{
 		Transport:     tr,
@@ -56,11 +65,13 @@ func newChat(endpoint, key, name, mode string) (*chat, error) {
 }
 
 const contract = `
-每轮输出一个 JSON 对象。简单决定可直接返回以下四种之一，也可以包装成 {"plan":{"relation":"amend","intent":"search","goal":"找蓝杯","scope":"客厅","subgoals":["查线索","核对现场"]},"assessment":{"frame_id":"F1","target":"found","entity":"蓝杯","place":"茶几","clear":true},"decision":{...}}。plan 和 assessment 可省略。
-{"kind":"answer","outcome":"success","text":"简短回答","evidence":[]}。outcome 也可为 partial 或 failed。只引用已经返回的编号。
-{"kind":"ask_user","question":"澄清问题","missing":"缺失项"}
-{"kind":"ignore"}
-{"kind":"call","name":"observe","arguments":{}}。只用 available 及 tools 中列出的工具与参数。剩一步直接回答或澄清。
+每轮只输出一个 JSON 对象，顶层必须有 decision，另可包含 plan、assessment。kind、text、outcome、evidence、name、arguments 等决定字段只能放在 decision 内。每次只选一种决定，不要输出 Markdown。
+普通回答 {"decision":{"kind":"answer","outcome":"success","text":"你好","evidence":[]}}
+观察目标 {"plan":{"intent":"observe","goal":"看蓝杯","scope":"客厅","subgoals":["核对现场"]},"assessment":{"frame_id":"F1","target":"found","entity":"蓝杯","place":"茶几","clear":true},"decision":{"kind":"answer","outcome":"success","text":"蓝杯在茶几上。","evidence":["F1"]}}
+仅描述画面时可省略 assessment，仍要引用最新真实帧。outcome 也可为 partial 或 failed。
+追问 {"decision":{"kind":"ask_user","question":"哪一个杯子？","missing":"颜色"}}
+忽略 {"decision":{"kind":"ignore"}}
+调用 {"decision":{"kind":"call","name":"observe","arguments":{}}}。只用 available 及 tools 中列出的工具与参数。剩一步直接回答或澄清。
 intent 取 dialogue、observe、history、locate、explain、search、navigate、device 或 memory。只有插话才填 relation，取 resume、amend、replace、side、wait、cancel。最多六个子目标。
 assessment 只针对最后一张图，target 取 found、empty 或 unknown。用原话的对象名称。遮挡或不确定填 unknown 和 clear=false。
 `
@@ -74,13 +85,32 @@ func (c *chat) decide(ctx context.Context, p *prompt, in input, frames [][]byte)
 		return nil, err
 	}
 	parts := []any{map[string]string{"type": "text", "text": string(meta)}}
-	for _, img := range frames {
+	for i, img := range frames {
+		if spatial, ok := in.Motion["spatial"].(navigation.Spatial); ok {
+			if len(in.Frames) != len(frames) {
+				return nil, errors.New("frame count mismatch")
+			}
+			idx := slices.IndexFunc(spatial.Views, func(v navigation.View) bool { return v.ID == in.Frames[i] })
+			if idx < 0 || i+1 == len(frames) && idx != len(spatial.Views)-1 {
+				return nil, errors.New("camera pose and frame mismatch")
+			}
+			v := spatial.Views[idx]
+			label := "历史"
+			if i+1 == len(frames) {
+				label = "当前"
+			}
+			caption := fmt.Sprintf("%s %s，局部位置 (%.2f, %.2f) m，朝向 %d°", label, v.ID, v.X, v.Y, v.Yaw)
+			parts = append(parts, map[string]string{"type": "text", "text": caption})
+		}
 		parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(img)}})
 	}
 	payload := map[string]any{"model": c.name, "messages": []any{
 		map[string]string{"role": "system", "content": p.text + contract},
 		map[string]any{"role": "user", "content": parts}},
 		"response_format": map[string]string{"type": "json_object"}, "max_tokens": 700}
+	if c.cloud && c.endpoint == "https://api.deepseek.com/chat/completions" && c.name == "deepseek-flash" && os.Getenv("NOOK_DEEPSEEK_FAST") == "1" {
+		payload["thinking"] = map[string]string{"type": "disabled"}
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -105,7 +135,11 @@ func (c *chat) decide(ctx context.Context, p *prompt, in input, frames [][]byte)
 		Choices []struct{ Message struct{ Content string } }
 	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, 128<<10))
-	if err = dec.Decode(&reply); err != nil || len(reply.Choices) != 1 {
+	if err = dec.Decode(&reply); errors.Is(err, context.DeadlineExceeded) {
+		// A timeout may occur after the HTTP headers, while reading JSON.
+		return nil, context.DeadlineExceeded
+	}
+	if err != nil || len(reply.Choices) != 1 {
 		return nil, errors.New("invalid model response")
 	}
 	return []byte(strings.TrimSpace(reply.Choices[0].Message.Content)), nil

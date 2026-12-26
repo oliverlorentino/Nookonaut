@@ -44,6 +44,12 @@ docker compose exec -T nookd /nookd pair
 
 ## 模型和提示词
 
+[模型输出标准化](model_output.go)在模型返回后、修改任务或调工具之前执行。推荐输出 `{"decision":{"kind":"answer","outcome":"success","text":"左边是红色圆形，右边是蓝色正方形。","evidence":["F1"]}}`。可选的 `plan` 和 `assessment` 与 `decision` 同级。
+
+- 兼容原先的单个决定。只对附带计划或视觉评估的扁平 `answer` 补齐层级，不猜测工具名、参数、动作或证据。混合两种格式、重复键、未知字段和多个 JSON 值都会被拒绝。
+- 只有 `frame_id` 和 `target=found` 的简写仅能辅助描述当前画面。必须单独引用本轮最新帧，不能据此确认找到目标、抵达地点或生成物体记忆。
+- 循环仍会核对视觉证据。工具必须同时符合原先提供的清单、更新计划后的可用清单和参数定义。标准化在 Go 进程内完成，不会多调用一次模型。
+
 | `.env` 变量 | 用法 |
 | --- | --- |
 | `NOOK_MODEL_MODE` | `off` 默认只联调。`local` 连接可信的本机或局域网服务。`cloud` 需要 HTTPS 且手机打开云端开关 |
@@ -58,7 +64,7 @@ docker compose exec -T nookd /nookd pair
 
 ## 从一句话到下一步
 
-[任务规划](plan.go)把用户原话、目标、范围、完成条件和剩余预算放进一份任务快照。[循环](agent.go)让模型每次只提一个决定。普通问答可一次结束。模型可在同一次返回中解释意图、修改后续子目标、分析新图和选工具。Go 先过滤能力，再按 [18 个工具的参数定义](agent-tools.json)校验。模型给出的未来步骤只作计划，不能排队执行。
+[任务规划](plan.go)把用户原话、目标、范围、完成条件和剩余预算放进一份任务快照。[循环](agent.go)让模型每次只提一个决定。普通问答可一次结束。模型可在同一次返回中解释意图、修改后续子目标、分析新图和选工具。Go 先过滤能力，再按 [20 个工具的参数定义](agent-tools.json)校验。模型给出的未来步骤只作计划，不能排队执行。
 
 | 举例 | 后端实际做什么 |
 | --- | --- |
@@ -71,7 +77,7 @@ docker compose exec -T nookd /nookd pair
 手机 v1 每轮 25 秒，最多 4 次模型请求、2 张有效图。模型单次请求上限 15 秒。暂停任务从创建起最多保留 120 秒，最多 20 次决定，断线和重启不恢复。普通任务与 `calls` 不落库。[控制连接](session.go)和[媒体](media.go)分开，停止不等待模型和数据库。关闭云端会取消当前请求，无法撤回已经发送的数据。`local` 模型本身也须配置为不向外部转发。
 
 - 手机可用 `observe`、`inspect_frame`、`compare_frames`、`search_memory`、`remember`、`forget`、`get_device_status`、`stop`。按情境开放。`inspect_frame` 带着检查重点复用当前图和质量指标，`compare_frames` 算采样像素变化，识别物品和文字仍由视觉模型完成。
-- 仅模拟场景开放 `get_pose`、`get_map`、`get_obstacles`、`find_frontiers`、`find_viewpoint`、`get_exploration_progress`、`navigate_to`、`return_to_origin`、`move_distance`、`rotate`。不向手机开放底盘动作。`answer`、`ask_user`、`ignore` 是本轮的结束方式。
+- 仅模拟场景按任务开放 `look_at`、`probe`、`get_pose`、`get_map`、`get_obstacles`、`find_frontiers`、`find_viewpoint`、`get_exploration_progress`、`navigate_to`、`return_to_origin`、`move_distance`、`rotate`。不向手机开放底盘动作。`answer`、`ask_user`、`ignore` 是本轮的结束方式。
 
 ## 记忆怎么开，什么会被保存
 
@@ -117,3 +123,9 @@ python deploy.py --watch
 Linux 可用 `python3 deploy.py --watch`。脚本每五分钟拉取一次，电脑离线时下次再试。镜像未变且服务健康时保持运行。新镜像启动或健康检查失败时尝试恢复上一份健康镜像，不能恢复损坏的配置或卷。首次没有旧版时只报告失败。可用任务计划程序或系统服务在登录后运行这个命令。**没有启动这个脚本时，合入只会发布镜像。**
 
 只更新一次可用 `python deploy.py`。要锁定版本，在 `.env` 中设置 `NOOK_IMAGE=ghcr.io/oliverlorentino/nookd:<完整提交SHA>`。部署脚本仅更新镜像，主机的 `.env`、提示词覆盖文件和 Compose 定义由主机管理。升级会重连并清空短期上下文。
+
+### 三维探索测试
+
+普通构建包含 `internal/navigation`。Go 依据编码器、陀螺仪和三路测距估算位姿、更新地图。Atlas 默认采用 C2。模型按当前照片选择 look_at、probe 或 navigate_to，也可以用 get_map 请求其他方向或回访路线。rotate、move_distance 仅供明确的定量指令或旧策略对照。[测试手册](../../docs/c2-validation.md) 说明拒绝和停稳规则，`dispatch.go` 核对动作与停止回执，`atlas.go` 连接可选的本地虚拟底盘。未设置 `NOOK_BASE_SOCKET` 时不连接底盘。这个适配器仅用于本机同步测试，不能连接实车。
+
+[三维物理测试与复现说明](../../tools/atlas/README.md) 包含测试入口、协议和限制。[旧版二维测试](../../tools/looplab/README.md) 仍使用单独的构建标签。在线测试会向模型发送合成图像。`NOOK_MODEL_USE_ENV_PROXY=1` 启用云模型代理。`NOOK_DEEPSEEK_FAST=1` 仅在 DeepSeek 官方地址和 deepseek-flash 组合下关闭思考模式。

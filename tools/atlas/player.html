@@ -1,0 +1,125 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nookonaut · Agent 决策回放</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1580px;padding:24px;background:#0c141c;color:#ecf5f4;font:15px/1.55 system-ui,sans-serif;--m:#7defd3;--dim:#a4b9c2;--line:#2e434d;font-variant-numeric:tabular-nums}
+header,nav,footer,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}b{color:var(--m)}h1{font-size:24px;margin:0}small,p{color:var(--dim)}p{margin:8px 0 18px}small{font-size:13px}
+button,select{font:inherit;font-weight:500;border:1px solid var(--line);border-radius:9px;background:#17262e;color:inherit;padding:7px 14px;cursor:pointer}button:hover,button.on{border-color:var(--m);color:var(--m)}button:focus-visible,select:focus-visible{outline:2px solid white}
+main{display:grid;grid-template-columns:2.22fr 1fr;gap:16px}article,aside,section{border:1px solid var(--line);background:#14212a;border-radius:16px;overflow:hidden;min-width:0}
+article{display:flex;flex-direction:column}#stage{position:relative;min-height:400px;flex:auto;background:#243844}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}nav{position:absolute;top:14px;left:14px;gap:5px}
+#tip{position:absolute;left:14px;bottom:14px;background:#0c1726d9;padding:5px 12px;border-radius:7px;color:white;pointer-events:none}
+aside{padding:14px}aside canvas,#photo{display:block;width:100%;aspect-ratio:5/3;object-fit:cover;border-radius:9px;background:#0a1721}#photo{cursor:zoom-in}#blank{display:grid;aspect-ratio:5/3;place-items:center;background:#10202a;color:var(--dim);border-radius:9px}
+#map{image-rendering:pixelated}.row{justify-content:space-between;margin-bottom:9px}#frames{margin:10px 0 18px;gap:6px;display:flex;flex-wrap:wrap}#frames button{padding:3px 8px;font-size:13px}
+#stats{display:grid;grid-template-columns:repeat(3,1fr);padding:16px 22px;gap:10px}#stats span{display:block;color:#fff;font-size:18px}
+footer{padding:18px 0}input{min-width:85px;flex:1;accent-color:var(--m)}#play{background:var(--m);color:#0c181a;font-weight:bold;min-width:90px}section{padding:14px 20px;font-size:17px}#report{margin:4px 0;color:#fff}dialog{background:#152732;color:white;border:0;padding:8px;border-radius:10px}dialog::backdrop{background:#000a}dialog img{width:100%;display:block}#blank[hidden],#photo[hidden]{display:none}
+@media(max-width:850px){body{padding:12px}main{display:flex;flex-direction:column}aside{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:10px}#stage{min-height:330px}#stats{padding:10px;grid-template-columns:1fr 1fr}#stats span{font-size:15px}#stats small:last-child{grid-column:1/-1}nav button{font-size:13px;padding:6px 9px}aside small{font-size:11px}header{gap:6px}#time{order:5}#frames{margin-bottom:0}.row{gap:1px;font-size:12px}#tip{font-size:12px}}
+</style>
+<header><h1><b>Nookonaut</b>　Agent 决策回放</h1><select id="episode" aria-label="切换试验"></select></header>
+<p id="question"></p>
+<main><article><div id="stage"><canvas id="gl"></canvas><nav><button class="on">跟随小车</button><button>全屋俯瞰</button><button>底盘特写</button></nav><small id="tip">拖动旋转 · 滚轮缩放 · 观察者可见完整房间</small></div>
+<div id="stats"><small>累计轮里程<span id="dist"></span></small><small>电机占空比　左 / 右<span id="pwm"></span></small><small>测距 mm　左 / 前 / 右<span id="ranges"></span></small></div></article>
+<aside><div><div class="row"><strong>模型收到的照片</strong><small id="capture"></small></div>
+<div id="blank">等待首次拍摄</div><img id="photo" hidden alt="车载镜头原始证据"><div id="frames"></div></div>
+<div><div class="row"><strong>三路测距与局部地图</strong><small id="area"></small></div><canvas id="map" width="460" height="276"></canvas><small>5 cm / 格　浅绿为空地估计，橙色为回波，黄虚线为规划路线</small></div></aside></main>
+<footer><button id="play">暂停</button><input type="range" min="0" value="0" step="1" id="scrub" aria-label="物理时间"><span id="time"></span><select id="speed" aria-label="速度"><option value="1">1×</option><option value="3" selected>3×</option><option value="6">6×</option><option value="12">12×</option></select></footer>
+<section><b id="headline"></b><p id="report"></p><small id="note"></small></section>
+<p>离线回放已跳过模型等待时间。模型逐步选择工具和参数，Go 估计位置、建图、检查并执行。仿真器只提供物理环境和传感器。全屋视图按刚体姿态重绘，外墙做剖切。点 F 编号跳到拍摄时刻，点照片放大。手机横装、后摄朝前。地图只使用三路标量测距与估算位姿。0 代表无效。单次回放不代表真机表现。</p>
+<dialog id="light"><img alt="原始照片"></dialog>
+<script>
+@LIB@
+</script><script>
+const runs=@REPLAY@;
+const $=id=>document.getElementById(id), stage=$('stage'),bar=$('scrub'), ctx=$('map').getContext('2d');
+const names={compactH:"01　新版本 · F13 看到蓝杯",compactH2:"02　新版本 · F12 看到蓝杯",compactH3:"03　新版本 · 提前结束",noCupH:"04　没有蓝杯",deskH:"05　蓝杯在书桌",oldPrompt:"06　旧提示词",poseOnly:"07　去掉空间摘要",agentblue:"08　最初的失败记录",agentcup:"02　水杯 · 看到橙杯",agentstock:"03　低位安装 · 原地观察"};
+const notes={compactH:"在门外看到书房桌面。",compactH2:"在门外看到书房桌面。",compactH3:"未用完预算就停止。",noCupH:"对照场景中移除了蓝杯。",agentblue:"模型在起点附近反复转向，没有进入放着蓝杯的书房。",agentcup:"第三张图左侧能看到橙杯。",agentstock:"两路测距无效，保持静止。"};
+runs.forEach((r,i)=>$('episode').add(new Option(names[r.title]||r.title,i)));
+let renderer;
+try{renderer=new THREE.WebGLRenderer({canvas:$('gl'),antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.6))}
+catch(e){$('tip').textContent='浏览器未开启 WebGL，仍可查看右侧照片和地图'}
+const cam=new THREE.PerspectiveCamera(45,1,.012,25);cam.up.set(0,0,1);
+let world,items,run,index,delta,step,grid,playing=true,view=0,az,el,radius,last,t,first,end,mark,dirty;
+function viewAs(i){
+ view=i;[az,el,radius]=[[ -1.94,.83,1.55],[-1.57,1.36,6.1],[-.84,.37,.42]][i];
+ document.querySelectorAll('nav button').forEach((b,k)=>b.classList.toggle('on',i===k));dirty=true;
+}
+document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>viewAs(i));
+function quat(v){return new THREE.Quaternion(v[1],v[2],v[3],v[0])}
+function init(){
+ if(world)world.traverse(o=>{if(o.isMesh){o.geometry.dispose();o.material.dispose()}});
+ run=runs[$('episode').selectedIndex];world=new THREE.Scene();world.background=new THREE.Color(0x223640);
+ $('question').textContent=run.question+'　｜　'+run.mount;
+ world.add(new THREE.HemisphereLight(0xfff7ed,0xbac9d6,1.75));const sun=new THREE.DirectionalLight(0xfff5dc,1.85);sun.position.set(-1,-4,6);world.add(sun);
+ items=run.frames[0][4].map(()=>new THREE.Group());items.unshift(new THREE.Group());world.add(...items);
+ for(const [body,type,color,s,pos,q] of run.meshes){
+  let geom;
+  if(type==='box')geom=new THREE.BoxGeometry(...s.map(x=>2*x));
+  else if(type==='cylinder')geom=new THREE.CylinderGeometry(s[0],s[0],2*s[1],24).rotateX(Math.PI/2);
+  else geom=new THREE.SphereGeometry(1,14,10).scale(...(type==='sphere'?[s[0],s[0],s[0]]:s));
+  const mesh=new THREE.Mesh(geom,new THREE.MeshLambertMaterial({color:'#'+color}));
+  mesh.position.set(...pos);mesh.quaternion.copy(quat(q));items[body].add(mesh);
+ }
+ first=run.frames[0][0];end=run.frames.at(-1)[0];bar.max=end-first;
+ $('frames').replaceChildren();run.stations.forEach(a=>{const b=document.createElement('button');b.textContent='F'+a.frame+' · '+((a.t-first)/1000).toFixed(1)+'s';b.onclick=()=>{seek(a.t);pause()};$('frames').append(b)});
+ viewAs(0);mark=-2;step=end+1;grid=new Uint8Array(241*241);seek(first);resume()
+}
+function seek(ms){
+ t=Math.max(first,Math.min(ms,end));bar.value=t-first;dirty=true;
+ if(t<step){index=delta=0;grid.fill(0)}
+ step=t;
+ while(index<run.frames.length-1&&run.frames[index+1][0]<=t)index++;
+ while(delta<run.changes.length&&run.changes[delta][0]<=t){
+ for(const z of run.changes[delta++][1])grid[Math.floor(z/3)]=z%3
+ }
+ if(t>=end)pause()
+}
+function render(){
+ const a=run.frames[index],b=run.frames[index+1]||a,k=(t-a[0])/(b[0]-a[0]||1);
+ a[4].forEach((p,j)=>{let obj=items[j+1],v=b[4][j];obj.position.set(...p.slice(0,3)).lerp(new THREE.Vector3(...v.slice(0,3)),k);obj.quaternion.copy(quat(p.slice(3))).slerp(quat(v.slice(3)),k)});
+ const target=view===1?new THREE.Vector3(3,2,.18):items[1].position.clone().add(new THREE.Vector3(.04,0,.063));
+ cam.position.copy(target).addScaledVector(new THREE.Vector3(Math.cos(az)*Math.cos(el),Math.sin(az)*Math.cos(el),Math.sin(el)),radius);cam.lookAt(target);
+ if(renderer)renderer.render(world,cam);
+ $('dist').textContent=a[3].toFixed(2)+' m';$('pwm').textContent=a[6].map(x=>Math.round(x*100)+'%').join(' / ');
+ $('ranges').textContent=a[2].map(x=>x||'无效').join(' / ');
+ $('time').textContent=((t-first)/1000).toFixed(1)+' / '+((end-first)/1000).toFixed(1)+' s';
+ let n=0;ctx.fillStyle='#0c1821';ctx.fillRect(0,0,460,276);
+ for(let j=0;j<grid.length;j++)if(grid[j]){n++;ctx.fillStyle=grid[j]===2?'#ef9c5e':'#8ac5bb';ctx.fillRect((Math.floor(j/241)-96)*3.28,(167-j%241)*3.28,3.45,3.45)}
+ $('area').textContent=(n*.0025).toFixed(1)+' m²';
+ const xy=p=>[(24.5+p[0]*20)*3.28,(47.5-p[1]*20)*3.28];
+ ctx.strokeStyle='#086960';ctx.lineWidth=3;ctx.beginPath();for(let i=0;i<=index;i++)ctx.lineTo(...xy(run.frames[i][1]));ctx.stroke();
+ const plan=run.plans.findLast(s=>s.t<=t);
+ if(plan?.path.length && t<end){
+   ctx.save();ctx.strokeStyle='#ffda62';ctx.fillStyle='#ffda62';ctx.lineWidth=2.4;ctx.setLineDash([5,4]);ctx.beginPath();
+   ctx.moveTo(...xy(run.frames.find(f=>f[0]>=plan.t)[1]));
+   for(const p of plan.path)ctx.lineTo(...xy(p));ctx.stroke();ctx.beginPath();ctx.arc(...xy(plan.path.at(-1)),5,0,Math.PI*2);ctx.fill();ctx.restore();
+ }
+ ctx.save();ctx.translate(...xy(a[1]));ctx.rotate(-a[1][2]);ctx.fillStyle='#ff5324';ctx.beginPath();ctx.moveTo(12,0);ctx.lineTo(-6,-6);ctx.lineTo(-6,6);ctx.closePath();ctx.fill();ctx.restore();
+ const id=run.stations.findLastIndex(s=>s.t<=t);
+ if(mark!==id){
+ mark=id;const e=run.stations[id];$('blank').hidden=!!e;$('photo').hidden=!e;
+ if(e)$('photo').src='data:image/jpeg;base64,'+e.image;
+ $('capture').textContent=e?'F'+e.frame+' · '+({found:'看到了',empty:'未发现'}[e.assessment]||'待核实'):'';
+ [...$('frames').children].forEach((b,i)=>b.classList.toggle('on',i===id));
+ }
+ const finish=t>=end; $('blank').textContent=finish?'本轮未提交照片':'等待首次拍摄';
+ $('headline').textContent=finish?'模型回答与执行结果':id<0?'正在取图':'正在探索';
+ $('report').textContent=finish?run.result.answer:id<0?'等待模型指令。':'已采集 '+(id+1)+' 张提交给模型的照片。';
+ if(!finish&&plan){
+    $('headline').textContent='模型指令 · '+plan.name;
+    $('report').textContent='依据 '+plan.frame+' 调用 '+plan.tool+'，停稳后回传新图。';
+
+ }
+ $('note').textContent=finish?(run.reason+' '+(notes[run.title]||'')):'三颗 GY-530 每 60 毫秒各测一次。未使用手机深度。';
+}
+function pause(){playing=false;$('play').textContent=t>=end?'重播':'播放'}
+function resume(){if(t>=end)seek(first);playing=true;last=performance.now();$('play').textContent='暂停'}
+$('play').onclick=()=>playing?pause():resume();bar.oninput=()=>{seek(first+Number(bar.value));pause()};$('episode').onchange=init;
+$('photo').onclick=()=>{$('light').firstChild.src=$('photo').src;$('light').showModal()};$('light').onclick=()=>$('light').close();
+const gl=$('gl');let drag;
+gl.onpointerdown=e=>{drag=e;gl.setPointerCapture(e.pointerId)};
+gl.onpointermove=e=>{if(drag){az-=(e.clientX-drag.clientX)*.009;el=Math.max(.08,Math.min(1.56,el+.008*(e.clientY-drag.clientY)));drag=e;dirty=true}};
+gl.onlostpointercapture=()=>drag=null;
+gl.onwheel=e=>{e.preventDefault();radius=Math.min(13,Math.max(.22,radius*Math.exp(e.deltaY*.001)));dirty=true};
+new ResizeObserver(()=>{const w=stage.clientWidth,h=stage.clientHeight;cam.aspect=w/h;cam.updateProjectionMatrix();if(renderer)renderer.setSize(w,h,false);dirty=true}).observe(stage);
+function frame(now){if(playing)seek(t+Math.min(200,Math.max(0,now-last))*Number($('speed').value));last=now;if(dirty){render();dirty=false}requestAnimationFrame(frame)}
+init();requestAnimationFrame(frame)
+</script></html>

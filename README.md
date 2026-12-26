@@ -23,6 +23,8 @@ Nookonaut 是一个在室内移动、观察、对话和记忆的机器人项目�
 | --- | --- |
 | 首版给谁用，做到什么程度 | [产品需求 PRD](docs/PRD.md) |
 | 手机、电脑、小车之间怎样协作 | [系统架构与数据流](docs/architecture.md) |
+| 如何启动三维仿真、检查轨迹和停车 | [C2 测试手册](docs/c2-validation.md) |
+| 谁选探索目标，谁规划路线，何时再问模型 | [方案 C 能力划分](docs/capabilities.md) |
 | 模型如何选工具、处理打断、恢复任务 | [Agent Loop 与控制协议](docs/agent-loop.md) |
 | 运行 iPhone 客户端和模拟网关 | [启动说明](apps/ios/README.md) · [对接协议](apps/ios/Gateway.md) |
 | Windows 开发、苹果签名与相机朝向怎么验证 | [iOS 真机验证](docs/ios.md) |

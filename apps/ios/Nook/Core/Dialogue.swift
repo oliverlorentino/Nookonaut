@@ -52,7 +52,11 @@ struct Dialogue {
         listenUntil = now + 12
         if name == value { turn = nil; return .wake }
         turn = UUID()
+        #if ATLAS
+        replyDeadline = now + 115
+        #else
         replyDeadline = now + 30
+        #endif
         return .request(text)
     }
 

@@ -54,11 +54,11 @@ func (t *task) prepareMemory(r *run) {
 }
 func (t *task) retainObservation(r *run) (string, string) {
 	a := r.assessment
-	if a == nil || !a.Clear || a.Frame != r.requiredFrame || a.Target == "unknown" || len(r.frames) == 0 {
+	if r.lowDetail() || a == nil || !a.Clear || a.Frame != r.requiredFrame || a.Target == "unknown" || len(r.frames) == 0 {
 		return "", "unverified"
 	}
 	f := r.frames[len(r.frames)-1]
-	if t.world != nil && (!strings.Contains(f.Scene, a.Place) || a.Target == "found" && !strings.Contains(f.Scene, a.Entity)) {
+	if t.scriptedScene() && (!strings.Contains(f.Scene, a.Place) || a.Target == "found" && !strings.Contains(f.Scene, a.Entity)) {
 		return "", "unverified"
 	}
 	kind := "sighting"
@@ -138,6 +138,16 @@ func (t *task) executeTool(ctx context.Context, r *run, c call) string {
 			Focus, Query string
 		}
 		json.Unmarshal(c.Args, &a)
+		if r.in.Motion != nil {
+			i := slices.Index(r.in.Frames, a.ID)
+			if i < 0 || i >= len(r.frames) {
+				result(fields{"status": "denied", "reason": "unknown_frame"})
+				break
+			}
+			r.reviewID = a.ID
+			result(fields{"frame": r.frames[i], "focus": a.Focus, "query": a.Query, "historical": a.ID != r.requiredFrame, "new_image": false})
+			break
+		}
 		if a.ID != r.requiredFrame {
 			return "只能检查当前画面。"
 		}
@@ -211,17 +221,61 @@ func (t *task) executeTool(ctx context.Context, r *run, c call) string {
 		if t.world == nil {
 			return "未连接底盘。"
 		}
-		moving := slices.Contains([]string{"rotate", "navigate_to", "move_distance", "return_to_origin"}, c.Name)
+		moving := slices.Contains([]string{"probe", "look_at", "rotate", "navigate_to", "move_distance", "return_to_origin"}, c.Name)
+		if moving && r.in.Motion != nil && !t.legacy && (c.Name == "rotate" || c.Name == "move_distance") && !matchesPrecision(t.plan.Request, c) {
+			result(fields{"status": "denied", "reason": "different_from_user_request"})
+			break
+		}
 		var ticket motion.Record
 		if moving {
+			if base, ok := t.world.(interface{ Preflight(context.Context) error }); ok {
+				if err := base.Preflight(ctx); err != nil {
+					if err.Error() == "range_invalid" {
+						return "测距读数无效，已停止探索。"
+					}
+					return "未确认底盘安全，未发出运动指令。"
+				}
+				// Opening after intent resolution binds even an amended task to
+				// its actual revision, without claiming a robot for a query.
+				if t.guard == nil {
+					if t.ledger == nil {
+						t.ledger = &motion.RAM{}
+					}
+					g, err := motion.Open(ctx, t.ledger, "atlas", t.plan.ID)
+					if err != nil {
+						return "无法确认动作状态。"
+					}
+					t.guard = g
+				}
+				if t.guard.Snapshot().State == motion.Unknown && t.guard.Arm(ctx, t.plan.ID, true, true) != nil {
+					return "底盘未就绪。"
+				}
+			}
 			var err error
 			ticket, err = t.guard.Start(ctx, r.current.CallID)
 			if err != nil {
 				return "动作登记失败，保持停止。"
 			}
 			r.current.Operation = ticket.Operation
+			if r.in.Motion != nil && !t.legacy && (c.Name == "rotate" || c.Name == "move_distance") {
+				// A cancellation between first PWM and receipt may leave a
+				// partial move. Never replay a full precision instruction.
+				t.plan.ExactDone = true
+				if t.checkpoint != nil {
+					t.checkpoint(t.plan.snapshot())
+				}
+			}
+		}
+		if moving && t.atlas != nil {
+			t.atlas.moving.Store(true)
 		}
 		v := t.world.Call(ctx, c.Name, c.Args)
+		if moving && t.atlas != nil && v.Stopped {
+			t.atlas.moving.Store(false)
+		}
+		if ctx.Err() != nil {
+			return "已暂停。"
+		}
 		if moving {
 			r.current.Actual = v.Actual
 			r.current.Stopped = v.Stopped
@@ -231,18 +285,38 @@ func (t *task) executeTool(ctx context.Context, r *run, c call) string {
 			}
 		}
 		if v.Status == "blocked" {
+			switch v.Reason {
+			case "range_invalid":
+				return "测距读数无效，已停止探索。"
+			case "clearance":
+				return "前方空间不足，已停止探索。"
+			case "heading", "progress", "motion_rejected":
+				return "底盘没有按预期移动，已停下。"
+			case "no_camera":
+				return "没有收到清晰的相机画面，已停止探索。"
+			case "encoder_stall":
+				return "车轮没有正常转动，已停下，请检查车轮。"
+			case "bumper", "bumper_left", "bumper_right":
+				return "碰撞开关已触发，已停下。"
+			case "obstacle":
+				return "前方有障碍，已停下。"
+			}
 			return fmt.Sprintf("路线已变化，走了 %.2f 米后停下。", v.Actual)
 		}
 		if !v.Motion {
 			result(v)
 			break
 		}
-		if !v.Stopped || v.Status != "ok" {
+		if !v.Stopped || (v.Status != "ok" && v.Status != "partial") {
 			t.world.Stop()
 			return "没有确认停稳。"
 		}
-		r.moves++
-		r.action = fmt.Sprintf("A%d", r.moves)
+		if r.in.Motion != nil && (c.Name == "rotate" || c.Name == "move_distance") && !t.legacy {
+			r.exactOK = v.Status == "ok"
+		}
+
+		t.plan.ActionsUsed++
+		r.action = fmt.Sprintf("A%d", t.plan.ActionsUsed)
 		r.evidence[r.action] = true
 		result(fields{"action_id": r.action, "feedback": v})
 		r.requiredFrame = ""

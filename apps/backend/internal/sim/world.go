@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/oliverlorentino/Nookonaut/apps/backend/internal/navigation"
 	"math"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ type Point struct {
 	Y int `json:"y"`
 }
 type Scene struct {
+	Facing *int `json:"facing_deg,omitempty"`
 	Point
 	Area    string `json:"area,omitempty"`
 	Hint    string `json:"hint"`
@@ -29,11 +31,8 @@ type Scenario struct {
 	Cell   float64  `json:"cell_m"`
 	Views  []Scene  `json:"views"`
 }
-type Candidate struct {
-	ID       string  `json:"target_id"`
-	Hint     string  `json:"hint"`
-	Distance float64 `json:"path_m"`
-}
+type Candidate = navigation.Candidate
+type Result = navigation.Result
 type World struct {
 	Scenario
 	Position   Point
@@ -48,14 +47,8 @@ type World struct {
 	seq        int
 	// Inject a changed environment between two cells for repeatable tests.
 	BeforeStep func(*World)
-}
-type Result struct {
-	Status  string  `json:"status"`
-	Data    any     `json:"data,omitempty"`
-	Actual  float64 `json:"actual_m"`
-	Stopped bool    `json:"stop_confirmed"`
-	Motion  bool    `json:"motion"`
-	Reason  string  `json:"reason,omitempty"`
+	// Optional host simulation. An unconfirmed step must never advance the cell.
+	Drive func(ctx context.Context, turnDeg, metres float64) (actual float64, stopped bool, fault string)
 }
 
 func New(s Scenario) (*World, error) {
@@ -71,6 +64,9 @@ func New(s Scenario) (*World, error) {
 		}
 	}
 	for _, v := range s.Views {
+		if v.Facing != nil && (*v.Facing < 0 || *v.Facing >= 360 || *v.Facing%90 != 0) {
+			return nil, errors.New("invalid station heading")
+		}
 		if !w.free(v.Point) {
 			return nil, errors.New("view must be on free floor")
 		}
@@ -182,9 +178,30 @@ func (w *World) choices(ids []string) []Candidate {
 		} else {
 			w.issued[key] = true
 		}
-		choices = append(choices, Candidate{key, v.Hint, float64(len(path)) * w.Cell})
+		choices = append(choices, Candidate{ID: key, Hint: v.Hint, Distance: float64(len(path)) * w.Cell})
 	}
 	return choices
+}
+
+// Viewpoints combines the two read-only discovery steps. The candidate list
+// contains public place names, never Scene.Visible or hidden object positions.
+func (w *World) Viewpoints() []Candidate {
+
+	frontiers := w.choices(nil)
+	ids := make([]string, 0, len(frontiers))
+	for _, v := range frontiers {
+		ids = append(ids, v.ID)
+	}
+	return w.choices(ids)
+}
+func (w *World) Place() string {
+
+	for _, v := range w.Views {
+		if v.Point == w.Position {
+			return v.Hint
+		}
+	}
+	return ""
 }
 func (w *World) Call(ctx context.Context, name string, args json.RawMessage) Result {
 	var a struct {
@@ -202,6 +219,7 @@ func (w *World) Call(ctx context.Context, name string, args json.RawMessage) Res
 	if ctx.Err() != nil {
 		return deny("cancelled")
 	}
+
 	switch name {
 	case "get_pose":
 		return ok(map[string]any{"cell": w.Position, "yaw_deg": w.Yaw, "revision": w.Revision, "cell_m": w.Cell})
@@ -262,6 +280,12 @@ func (w *World) Call(ctx context.Context, name string, args json.RawMessage) Res
 			if a.Angle == 0 || math.Abs(a.Angle) > 180 {
 				return deny("angle")
 			}
+			if w.Drive != nil {
+				if _, stopped, fault := w.Drive(ctx, a.Angle, 0); fault != "" || !stopped {
+					w.Stop()
+					return Result{Status: "blocked", Motion: true, Stopped: stopped, Reason: fault}
+				}
+			}
 			w.Yaw = math.Mod(w.Yaw+a.Angle+360, 360)
 			w.invalidate()
 			return Result{Status: "ok", Motion: true, Stopped: true, Data: map[string]float64{"actual_deg": a.Angle}}
@@ -296,9 +320,42 @@ func (w *World) Call(ctx context.Context, name string, args json.RawMessage) Res
 			result.Reason = "route_changed"
 			return result
 		}
-		w.Yaw = math.Mod(math.Atan2(float64(w.Position.Y-p.Y), float64(p.X-w.Position.X))*180/math.Pi+360, 360)
+		yaw := math.Mod(math.Atan2(float64(w.Position.Y-p.Y), float64(p.X-w.Position.X))*180/math.Pi+360, 360)
+		actual := w.Cell
+		if w.Drive != nil {
+			var fault string
+			actual, result.Stopped, fault = w.Drive(ctx, math.Remainder(yaw-w.Yaw, 360), w.Cell)
+			if math.IsNaN(actual) || math.IsInf(actual, 0) {
+				actual, result.Stopped, fault = 0, false, "invalid_feedback"
+			}
+			if fault != "" || !result.Stopped || math.Abs(actual-w.Cell) > .005 {
+				w.Stop()
+				result.Status, result.Reason = "blocked", fault
+				result.Actual += actual
+				return result
+			}
+		}
+		w.Yaw = yaw
 		w.Position = p
-		result.Actual += w.Cell
+		result.Actual += actual
+	}
+	if name == "navigate_to" {
+		for _, v := range w.Views {
+			if v.Point != w.Position || v.Facing == nil {
+				continue
+			}
+			yaw := float64(*v.Facing)
+			if w.Drive != nil && yaw != w.Yaw {
+				_, stopped, fault := w.Drive(ctx, math.Remainder(yaw-w.Yaw, 360), 0)
+				if !stopped || fault != "" {
+					w.Stop()
+					result.Status, result.Stopped, result.Reason = "blocked", stopped, fault
+					return result
+				}
+			}
+			w.Yaw = yaw
+			break
+		}
 	}
 	w.invalidate()
 	result.Data = w.Position

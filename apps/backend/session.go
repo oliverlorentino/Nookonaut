@@ -18,11 +18,13 @@ type turn struct {
 	world  uuid.UUID
 }
 type session struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	id     uuid.UUID
-	conn   *websocket.Conn
-	g      *gateway
+	atlas    *atlasSession
+	stopping int
+	ctx      context.Context
+	cancel   context.CancelFunc
+	id       uuid.UUID
+	conn     *websocket.Conn
+	g        *gateway
 
 	// Model and JPEG work run outside the lock. Only the live turn may commit.
 	mu             sync.Mutex
@@ -68,6 +70,11 @@ func (s *session) interrupt() {
 }
 
 func (s *session) control() {
+	if atlasEnabled {
+		s.atlas = &atlasSession{}
+		defer s.atlas.close()
+		defer s.cancel()
+	}
 	s.conn.SetReadLimit(128 << 10)
 	var last uint64
 	for {
@@ -117,6 +124,15 @@ func (s *session) handle(p packet) {
 			status = "ready"
 		}
 		info := "静止联调 · 未接底盘"
+		moving := false
+		state := "stationary"
+		if s.atlas != nil {
+			info = "Atlas 三维仿真"
+			moving = s.atlas.moving.Load()
+			if moving {
+				state = "ready"
+			}
+		}
 		if s.g.engine == nil {
 			info += " · 未配置模型"
 		} else if s.g.cloud {
@@ -128,12 +144,26 @@ func (s *session) handle(p packet) {
 		} else {
 			info += " · 本地模型"
 		}
-		s.send(status, fields{"moving": false, "simulated": true, "cloud": cloud, "memory": enabled, "recording": false, "state": "stationary", "text": info})
+		s.send(status, fields{"moving": moving, "simulated": true, "cloud": cloud, "memory": enabled, "recording": false, "state": state, "text": info})
 	case "stop":
 		s.saved = nil
 		s.interrupt()
-		// This gateway has no actuator. Never reuse this ack for a physical chassis.
-		s.send("stop.ack", fields{"ref": p.ID, "moving": false})
+		if s.atlas == nil {
+			s.send("stop.ack", fields{"ref": p.ID, "moving": false})
+			return
+		}
+		s.stopping++
+		go func() {
+			confirmed := s.atlas.stopped()
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.stopping--
+			if confirmed {
+				s.send("stop.ack", fields{"ref": p.ID, "moving": false})
+			} else {
+				s.cancel()
+			}
+		}()
 	case "cancel":
 		if s.current != nil && s.current.id == p.Turn {
 			s.interrupt()
@@ -144,7 +174,7 @@ func (s *session) handle(p packet) {
 			s.waiting = nil
 		}
 	case "utterance":
-		if p.Turn == uuid.Nil || s.seen[p.Turn] || !validText(p.Text, 2000) {
+		if s.stopping != 0 || p.Turn == uuid.Nil || s.seen[p.Turn] || !validText(p.Text, 2000) {
 			return
 		}
 		if len(s.seen) >= 4096 {
@@ -158,14 +188,14 @@ func (s *session) handle(p packet) {
 			s.send("done", fields{"turn": p.Turn})
 			return
 		}
-		ctx, cancel := context.WithTimeout(s.ctx, 25*time.Second)
+		ctx, cancel := context.WithTimeout(s.ctx, gatewayDeadline)
 		t := &turn{id: p.Turn, ctx: ctx, cancel: cancel}
 		s.current = t
 		s.send("expression.set", fields{"turn": p.Turn, "mood": "thinking"})
 		if !s.saved.live() {
 			s.saved = nil
 		}
-		job := task{suppressed: append([]string(nil), s.suppressed...), prior: s.saved.snapshot(), durable: s.memoryOn, book: s.short.Clone(), checkpoint: func(plan *Plan) {
+		job := task{atlas: s.atlas, suppressed: append([]string(nil), s.suppressed...), prior: s.saved.snapshot(), durable: s.memoryOn, book: s.short.Clone(), checkpoint: func(plan *Plan) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if s.current == t && t.ctx.Err() == nil && plan.live() {
@@ -180,6 +210,10 @@ func (s *session) handle(p packet) {
 		go s.execute(t, job, p.Text)
 	}
 }
+
+// A looplab build wraps this method with an isolated virtual floor.
+var runGatewayTask = (*task).run
+var gatewayDeadline = 25 * time.Second
 
 func (s *session) execute(t *turn, job task, text string) {
 	// No model, database or capture work may hold the control lock.
@@ -209,7 +243,7 @@ func (s *session) execute(t *turn, job task, text string) {
 	base := job.book.Clone()
 	var out outcome
 	if err == nil {
-		out = job.run(t.ctx, text)
+		out = runGatewayTask(&job, t.ctx, text)
 		if job.durable && t.ctx.Err() == nil {
 			ctx, cancel := context.WithTimeout(t.ctx, 2*time.Second)
 			if job.committable() && job.book.Changed {

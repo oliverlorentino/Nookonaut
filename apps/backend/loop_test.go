@@ -194,7 +194,7 @@ func TestMemoryToolGuards(t *testing.T) {
 	}
 }
 func TestCapabilitiesAndBudgets(t *testing.T) {
-	if len(registry.Tools) != 18 {
+	if len(registry.Tools) != 20 {
 		t.Fatal("missing contract")
 	}
 	for _, spec := range registry.Tools {
