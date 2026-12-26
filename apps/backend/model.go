@@ -23,6 +23,8 @@ type model interface {
 	decide(context.Context, *prompt, input, [][]byte) ([]byte, error)
 }
 
+var errModelEnvelope = errors.New("invalid model response")
+
 type chat struct {
 	endpoint, key, name string
 	cloud               bool
@@ -70,6 +72,7 @@ const contract = `
 观察目标 {"plan":{"intent":"observe","goal":"看蓝杯","scope":"客厅","subgoals":["核对现场"]},"assessment":{"frame_id":"F1","target":"found","entity":"蓝杯","place":"茶几","clear":true},"decision":{"kind":"answer","outcome":"success","text":"蓝杯在茶几上。","evidence":["F1"]}}
 仅描述画面时可省略 assessment，仍要引用最新真实帧。outcome 也可为 partial 或 failed。
 追问 {"decision":{"kind":"ask_user","question":"哪一个杯子？","missing":"颜色"}}
+有 interrupted 时，第一轮除 ignore 外必须在顶层 plan 内写 relation。回答上次追问时用 amend，例如 {"plan":{"relation":"amend"},"decision":{"kind":"call","name":"observe","arguments":{}}}，仅在 available 有 observe 时可用。普通闲聊直接 answer，无需创建后续任务。
 忽略 {"decision":{"kind":"ignore"}}
 调用 {"decision":{"kind":"call","name":"observe","arguments":{}}}。只用 available 及 tools 中列出的工具与参数。剩一步直接回答或澄清。
 intent 取 dialogue、observe、history、locate、explain、search、navigate、device 或 memory。只有插话才填 relation，取 resume、amend、replace、side、wait、cancel。最多六个子目标。
@@ -140,7 +143,7 @@ func (c *chat) decide(ctx context.Context, p *prompt, in input, frames [][]byte)
 		return nil, context.DeadlineExceeded
 	}
 	if err != nil || len(reply.Choices) != 1 {
-		return nil, errors.New("invalid model response")
+		return nil, errModelEnvelope
 	}
 	return []byte(strings.TrimSpace(reply.Choices[0].Message.Content)), nil
 }

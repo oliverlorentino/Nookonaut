@@ -91,9 +91,15 @@ func TestUnsafeResponses(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			n := 0
-			job := task{phone: device{Camera: true}, capture: func(context.Context) []byte { n++; return testJPEG() }, engine: scripted(t, raw)}
+			want := 2
+			switch name {
+			case "bad_args", "motion", "stale_entity", "invalid_entity_ref":
+				// Unavailable tools and evidence failures are terminal.
+				want = 1
+			}
+			job := task{phone: device{Camera: true}, capture: func(context.Context) []byte { n++; return testJPEG() }, engine: scripted(t, raw, raw)}
 			out := job.run(t.Context(), "看看画面")
-			if job.plan.State != failed || n != 1 || job.plan.Decisions != 1 || out.remember || len(job.book.Facts) != 0 {
+			if job.plan.State != failed || n != 1 || job.plan.Decisions != want || job.plan.FormatRetries != want-1 || out.remember || len(job.book.Facts) != 0 {
 				t.Fatalf("unexpected side effect: %+v %+v captures=%d", job.plan, out, n)
 			}
 		})

@@ -125,7 +125,10 @@ func validText(s string, max int) bool {
 
 func (t *task) complete(state phase, msg string) outcome {
 	t.mark(state, "")
-	return outcome{text: msg, remember: !t.plan.Private && (state == succeeded || state == partial || state == waitingUser)}
+	// A pending task already carries the question. Do not reintroduce it
+	// through recent history after cancellation or failed clarification.
+	remember := state == succeeded || state == partial || state == waitingUser && !t.plan.resumable()
+	return outcome{text: msg, remember: !t.plan.Private && remember}
 }
 func (t *task) pause(old *Plan, msg string) outcome {
 	t.plan = old.snapshot()
@@ -179,10 +182,14 @@ func (t *task) applyProposal(a *proposal, text string) bool {
 			if t.prior.Hold && !has(text, "继续", "恢复", "接着") {
 				return false
 			}
+			// Count all attempts spent resolving the relation, including a
+			// format retry. Do not mutate the checkpoint before acceptance.
+			attempts, retries := t.plan.Decisions, t.plan.FormatRetries
 			t.plan = continued(t.prior)
 			t.plan.Private = t.plan.Private || private(text)
 			t.plan.NoMotion = t.plan.NoMotion || noMotion(text)
-			t.plan.Decisions++
+			t.plan.Decisions += attempts
+			t.plan.FormatRetries += retries
 			if text != t.plan.Request {
 				t.plan.Request += "\n" + text
 			}
@@ -268,6 +275,7 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 	side := false
 	finalRetry := false
 	firstResponse := true
+	formatRetryStep := 0
 	retryFrame := "\x00"
 	defer func() {
 		if side && t.plan != nil && t.plan.State != cancelled {
@@ -275,10 +283,13 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 		}
 	}()
 	bad := func() outcome {
-		if side {
-			return outcome{text: "没听清，原任务先暂停。"}
-		}
 		return t.complete(failed, "这次没有得到可靠的结果，请换个说法再试。")
+	}
+	modelFailure := func(message string) outcome {
+		// A failed turn must not reinstall the checkpoint via the side
+		// question defer, or the next utterance inherits the same error.
+		side = false
+		return t.complete(failed, message)
 	}
 	unresolved := old != nil && !resume(text)
 
@@ -297,6 +308,12 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 			t.checkpoint(t.plan.snapshot())
 		}
 		r.in.Remaining = min(maxSteps+1-step, 21-t.plan.Decisions)
+		if unresolved {
+			if !old.live() {
+				return t.complete(failed, "原任务已过期，请重新说明目标。")
+			}
+			r.in.Remaining = min(r.in.Remaining, 21-old.Decisions-t.plan.Decisions)
+		}
 		r.in.Search = nil
 		if b, ok := t.world.(*navigation.Controller); ok {
 			if t.capture != nil && (t.plan.Intent == "search" || t.plan.Intent == "navigate") {
@@ -352,11 +369,16 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 			return t.complete(failed, "记忆已变化，请重新提问。")
 		}
 		modelInput, attachments := r.forModel()
+		if step == formatRetryStep {
+			// This hint is only for the next attempt, never a tool result
+			// that could cause a later step to repeat a completed action.
+			modelInput.Results = append(slices.Clip(modelInput.Results), fields{"protocol_error": "上一条回复格式无效，未执行。重新输出一个含 decision 的 JSON 对象。若有 interrupted，除 ignore 外还须给 plan.relation，补充信息用 amend，独立插话用 side。只用 available 中的工具和已有证据。"})
+		}
 		raw, err := t.engine.decide(ctx, t.prompt, modelInput, attachments)
 		if ctx.Err() != nil {
 			return outcome{}
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, errModelEnvelope) {
 			// Only retry model inference on a frozen, stopped simulator.
 			// No tool result is fabricated, and no call is resubmitted.
 			if errors.Is(err, context.DeadlineExceeded) && !unresolved && !side &&
@@ -370,13 +392,35 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 					continue
 				}
 			}
-			if unresolved || side {
-				return t.pause(old, "原任务已暂停，暂时连不上模型。")
+			if errors.Is(err, context.DeadlineExceeded) {
+				return modelFailure("模型服务响应超时，任务已结束。请稍后再试。")
 			}
-			return t.complete(failed, "我暂时连不上模型，请检查模型服务和设置。")
+			return modelFailure("模型服务暂时不可用，任务已结束。请稍后再试。")
+		}
+		if unresolved && !old.live() {
+			return t.complete(failed, "原任务已过期，请重新说明目标。")
+		}
+		if !time.Now().Before(t.plan.Deadline) {
+			return t.complete(partial, "任务超时，已停下。")
+		}
+		d, ok := normalizeDecision(raw, r.in.Available)
+		missingRelation := unresolved && d.Kind != "ignore" && old.Request != text && (d.Plan == nil || d.Plan.Relation == "")
+		// Atlas and the fixed-camera grid have their own bounded repair
+		// rules below. Do not replay a tool, or repair an invalid call.
+		conversation := unresolved || side || (r.in.Motion == nil && r.in.Search == nil)
+		if conversation && (!ok || missingRelation) {
+			if !ok && d.Kind == "call" {
+				return modelFailure("这次没有执行操作，模型请求的工具或参数无效。")
+			}
+			if formatRetryStep == 0 && r.in.Remaining > 1 &&
+				t.plan.FormatRetries < 3 && (!unresolved || old.FormatRetries < 3) {
+				formatRetryStep = step + 1
+				t.plan.FormatRetries++
+				continue
+			}
+			return modelFailure("模型回复格式有误，任务已结束。请重新提问。")
 		}
 		r.reviewID = ""
-		d, ok := normalizeDecision(raw, r.in.Available)
 		missingReceipt := r.in.Motion != nil && d.Kind == "answer" && d.Answer.Outcome == "success" && r.action != "" && !slices.Contains(d.Answer.Evidence, r.action)
 		badSight := r.lowDetail() && (d.Assessment != nil && (d.Assessment.Clear || d.Assessment.Target == "found") || d.Kind == "answer" && d.Answer.Outcome == "success")
 		if !ok || !d.matchesFrame(r) || missingReceipt || badSight {
@@ -391,9 +435,6 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 			if !finalRetry && !unresolved && step > 1 && r.in.Remaining > 1 && r.in.Search != nil && len(r.in.Search.Next) == 0 && r.requiredFrame != "" {
 				finalRetry = true
 				continue
-			}
-			if unresolved {
-				return t.pause(old, "没有听清，原任务先暂停。")
 			}
 			return bad()
 		}
@@ -424,12 +465,6 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 				d.Assessment.Target = "unknown"
 			}
 		}
-		if step == 1 && unresolved && !old.live() {
-			return t.complete(failed, "原任务已过期，请重新说明目标。")
-		}
-		if !time.Now().Before(t.plan.Deadline) {
-			return t.complete(partial, "任务超时，已停下。")
-		}
 		prevScope := t.plan.Scope
 		if firstResponse {
 			firstResponse = false
@@ -437,6 +472,7 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 				return t.pause(old, "要继续刚才的任务，还是换个目标？")
 			}
 			unresolved = false
+			r.in.Interrupted = nil
 			if side {
 				t.plan.NoMotion = true
 			}

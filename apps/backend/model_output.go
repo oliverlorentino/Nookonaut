@@ -83,7 +83,7 @@ func normalizeDecision(raw []byte, allowed []string) (modelDecision, bool) {
 		return d, false
 	}
 	if v, ok := fields["plan"]; ok {
-		if !strict(v, &d.Plan) {
+		if !strict(v, &d.Plan) || d.Plan == nil || !d.Plan.valid() {
 			return d, false
 		}
 		delete(fields, "plan")

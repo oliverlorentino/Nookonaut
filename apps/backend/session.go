@@ -192,20 +192,25 @@ func (s *session) handle(p packet) {
 		t := &turn{id: p.Turn, ctx: ctx, cancel: cancel}
 		s.current = t
 		s.send("expression.set", fields{"turn": p.Turn, "mood": "thinking"})
-		if !s.saved.live() {
+		if !s.saved.resumable() {
 			s.saved = nil
 		}
 		job := task{atlas: s.atlas, suppressed: append([]string(nil), s.suppressed...), prior: s.saved.snapshot(), durable: s.memoryOn, book: s.short.Clone(), checkpoint: func(plan *Plan) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			if s.current == t && t.ctx.Err() == nil && plan.live() {
-				s.saved = plan
+			if s.current == t && t.ctx.Err() == nil {
+				s.saved = nil
+				if plan.resumable() {
+					s.saved = plan
+				}
 			}
 		}, engine: s.g.engine, prompt: s.g.prompts.current.Load(), phone: s.phone, history: s.history,
 			capture: func(ctx context.Context) []byte { return s.capture(ctx, t) }}
 		if s.saved == nil {
-			s.saved = startPlan(p.Text)
-			job.plan = s.saved.snapshot()
+			job.plan = startPlan(p.Text)
+			if job.plan.resumable() {
+				s.saved = job.plan.snapshot()
+			}
 		}
 		go s.execute(t, job, p.Text)
 	}
@@ -271,10 +276,11 @@ func (s *session) execute(t *turn, job task, text string) {
 		s.saved = nil
 		out = outcome{text: "记忆已变化或暂不可用，请重新提问。"}
 	case expired:
-		out = outcome{text: "这次等待超时了，请再试一次。"}
+		s.saved = nil
+		out = outcome{text: "这次处理超时了，任务已结束。请再试一次。"}
 	default:
 		s.saved = nil
-		if job.plan.live() {
+		if job.plan.resumable() {
 			s.saved = job.plan.snapshot()
 		}
 		if job.clearHistory {

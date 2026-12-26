@@ -80,6 +80,12 @@ func (p *Plan) live() bool {
 		(p.State == paused || p.State == waitingUser || p.State == checking || p.State == deciding || p.State == waitingTool)
 }
 
+// Chat follow-ups use recent exchanges. Only a task can outlive its turn
+// and require a relation on the next utterance.
+func (p *Plan) resumable() bool {
+	return p.live() && p.Intent != "dialogue" && p.Intent != "explain"
+}
+
 func has(s string, words ...string) bool {
 	for _, w := range words {
 		if strings.Contains(s, w) {
@@ -170,9 +176,9 @@ type proposal struct {
 	Steps    []string `json:"subgoals"`
 }
 
-func (p *Plan) revise(a *proposal) bool {
-	if a == nil {
-		return true
+func (a *proposal) valid() bool {
+	if !slices.Contains([]string{"", "resume", "amend", "replace", "side", "wait", "cancel"}, a.Relation) {
+		return false
 	}
 	if len([]rune(a.Focus)) > 120 || len(a.Steps) > 6 || len([]rune(a.Goal)) > 160 || len([]rune(a.Scope)) > 80 {
 		return false
@@ -182,10 +188,14 @@ func (p *Plan) revise(a *proposal) bool {
 			return false
 		}
 	}
+	return slices.Contains([]string{"", "dialogue", "observe", "history", "locate", "explain", "search", "navigate", "device", "memory"}, a.Intent)
+}
+
+func (p *Plan) revise(a *proposal) bool {
+	if a == nil {
+		return true
+	}
 	if a.Intent != "" {
-		if !slices.Contains([]string{"dialogue", "observe", "history", "locate", "explain", "search", "navigate", "device", "memory"}, a.Intent) {
-			return false
-		}
 		// Planning can refine ambiguous language, never erase an evidence requirement.
 		if (a.Intent == "navigate" || a.Intent == "search") && p.Intent == "dialogue" && !has(p.Request, "带我", "去", "寻找", "帮忙找", "请找", "找一", "找找", "移动", "转动") {
 			return false
