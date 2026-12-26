@@ -138,15 +138,19 @@ def phone(out, token, question, cloud=True, stop_event=None):
         n = 0
         answer = ""
         start = time.monotonic()
+        heartbeat_at = start + 0.65
         ctl.send(packet("utterance " + question))
         while time.monotonic() - start < 115:
             if stop_event is not None and stop_event.is_set():
                 break
+            # A busy stream of pictures can keep recv() from ever timing out.
+            # Media traffic does not refresh the separate control connection.
+            if time.monotonic() >= heartbeat_at:
+                ctl.send(packet("heartbeat"))
+                heartbeat_at = time.monotonic() + 0.65
             try:
-                msg = read()
+                msg = read(max(0.01, heartbeat_at - time.monotonic()))
             except TimeoutError:
-                if stop_event is None or not stop_event.is_set():
-                    ctl.send(packet("heartbeat"))
                 continue
             if msg["type"] == "capture":
                 n += 1

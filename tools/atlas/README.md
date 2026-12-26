@@ -38,3 +38,15 @@ bash lab.sh stop
 ~~~
 
 使用浏览器打开生成的 Atlas.html 查看回放。第一次导出需要联网下载 Three.js。默认产物写到 `~/.nook-atlas/atlas`。设置 `NOOK_TEST_DATABASE_URL` 可在 Go 测试中启用数据库集成用例。`NOOK_TRACE_DIR` 仅适合隔离的单轮试验，记录可能含模型输出、照片或家庭信息，不要设为共享目录。
+
+## 无密钥复现已记录的路线
+
+启动本机实验数据库后，在 tools/atlas 中运行以下命令。适用于本版高位安装、蓝杯、默认噪声、未翻转起点且正常完成的 C2 记录。保持安装、模拟器和渲染器版本一致。
+
+~~~bash
+export LAB="${LAB:-$HOME/.nook-atlas}"
+export H="${H:-$LAB/atlas}" MUJOCO_GL=egl LP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1
+python verify_decisions.py "$H/find1"
+~~~
+
+脚本只替换模型接口。每次先校验新生成的照片、运动状态、候选、可用工具和剩余步数，再返回该次保存的模型回复，最后逐条比对物理状态、传感器和动作。无效 JSON 只复现解析失败。网络超时记录可用 audit.py 复算。这个测试验证重放一致性，不能衡量模型再次独立完成任务的概率。

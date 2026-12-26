@@ -11,6 +11,30 @@ import os
 import subprocess
 
 
+def doorway(scene, states):
+    """Offline only. A conservative bound includes the phone and caster assemblies."""
+    from apartment import build, mj
+    model = build(scene["config"], scene["placement"], scene["layout"])
+    data = mj.MjData(model)
+    parts = model.geom_bodyid != 0
+    boxes = model.geom_aabb[parts]
+
+    def minimum_x(state):
+        data.qpos[:] = state["q"]
+        mj.mj_forward(model, data)
+        # Project each local geometry bounding box onto world x.
+        axis = data.geom_xmat[parts, :3]
+        centers = data.geom_xpos[parts, 0] + (axis * boxes[:, :3]).sum(axis=1)
+        return float(np.min(centers - (abs(axis) * boxes[:, 3:]).sum(axis=1)))
+
+    # All four Atlas layouts use this divider and jamb width in apartment.py.
+    far_edge = 2.86 + 0.165 / 2
+    lower = [minimum_x(state) for state in states]
+    return dict(door_far_edge_x_m=far_edge, final_min_body_x_m=round(lower[-1], 3),
+                final_body_past_door=lower[-1] > far_edge,
+                ever_whole_body_past_door=max(lower) > far_edge)
+
+
 def inspect(path):
     def get(name):
         return json.loads((path / name).read_text())
@@ -133,6 +157,7 @@ def inspect(path):
         assert not seen and answer["status"] != "succeeded"
     return {
         "run": path.name,
+        **doorway(scene, frames),
         "initial_mm": r["readings"][0][2],
         "samples": 3 * len(r["readings"]),
         "missing": r["invalid"],
