@@ -199,23 +199,15 @@ func (g *grid) options(pos Point) []option {
 		return nil
 	}
 	wall, goal := g.clearance()
-	cost := map[int]float64{start: 0}
-	parent := map[int]int{}
-	todo := queue{{start, 0}}
 	var sectors [8]node
-	for len(todo) > 0 {
-		n := heap.Pop(&todo).(node)
-		i := n.id
-		if n.cost != cost[i] {
-			continue
-		}
+	parent := walk(wall, start, func(i int, cost float64) bool {
 		if goal[i] && i != start {
 			novelty := metres(i).delta(pos).length()
 			for _, p := range g.visited {
 				novelty = min(novelty, metres(i).delta(p).length())
 			}
 			if novelty >= .56 {
-				value := (g.gain(i) + 150*min(novelty, 1.5)) * min(novelty/.85, 1) / (1 + .20*n.cost)
+				value := (g.gain(i) + 150*min(novelty, 1.5)) * min(novelty/.85, 1) / (1 + .20*cost)
 				v := metres(i).delta(pos)
 				k := (int(math.Round(math.Atan2(v.Y, v.X)/(math.Pi/4))) + 8) % 8
 				if value > sectors[k].cost {
@@ -223,21 +215,9 @@ func (g *grid) options(pos Point) []option {
 				}
 			}
 		}
-		for a := -1; a <= 1; a++ {
-			for b := -1; b <= 1; b++ {
-				j := index(i/side+a, i%side+b)
-				if i == j || j < 0 || wall[j] == 0 {
-					continue
-				}
-				d := n.cost + resolution*math.Hypot(float64(a), float64(b))*(1+.09/max(.07, wall[j]-.36))
-				if old, seen := cost[j]; !seen || d < old {
-					cost[j] = d
-					parent[j] = i
-					heap.Push(&todo, node{j, d})
-				}
-			}
-		}
-	}
+
+		return false
+	})
 	sort.SliceStable(sectors[:], func(i, j int) bool { return sectors[i].cost > sectors[j].cost })
 	var choices []option
 	for _, n := range sectors {
@@ -300,11 +280,79 @@ func shortcut(wall []float64, parent map[int]int, start, best int, pos Point) []
 func clearLine(wall []float64, src, dst Point) bool {
 	v := dst.delta(src)
 	n := int(math.Ceil(v.length() / (resolution / 4)))
+	prev := cell(src)
+	if prev < 0 || wall[prev] == 0 {
+		return false
+	}
 	for i := 1; i <= n; i++ {
 		id := cell(src.add(v.mul(float64(i) / float64(n))))
-		if id < 0 || id != cell(src) && wall[id] == 0 {
+		if id < 0 || wall[id] == 0 || wall[index(id/side, prev%side)] == 0 || wall[index(prev/side, id%side)] == 0 {
 			return false
 		}
+		prev = id
 	}
 	return true
+}
+
+// Dijkstra shared by candidate generation and fixed-goal replanning.
+// Diagonal steps require both adjacent orthogonal cells to be traversable.
+func walk(wall []float64, start int, visit func(int, float64) bool) map[int]int {
+	cost := map[int]float64{start: 0}
+	parent := map[int]int{}
+	todo := queue{{start, 0}}
+	for len(todo) > 0 {
+		n := heap.Pop(&todo).(node)
+		i := n.id
+		if n.cost != cost[i] {
+			continue
+		}
+
+		if visit(i, n.cost) {
+			break
+		}
+		for a := -1; a <= 1; a++ {
+			for b := -1; b <= 1; b++ {
+				j := index(i/side+a, i%side+b)
+				if i == j || j < 0 || wall[j] == 0 || a*b != 0 && (wall[i+a*side] == 0 || wall[i+b] == 0) {
+					continue
+				}
+				d := n.cost + resolution*math.Hypot(float64(a), float64(b))*(1+.09/max(.07, wall[j]-.36))
+				if old, seen := cost[j]; !seen || d < old {
+					cost[j] = d
+					parent[j] = i
+					heap.Push(&todo, node{j, d})
+				}
+			}
+		}
+	}
+
+	return parent
+}
+
+func (g *grid) routeTo(src, dst Point, budget float64) []Point {
+	wall, _ := g.clearance()
+	start, end := cell(src), cell(dst)
+	if start < 0 || end < 0 || wall[start] == 0 || wall[end] == 0 || dst.delta(src).length() > budget {
+		return nil
+	}
+	if clearLine(wall, src, dst) {
+		return []Point{dst}
+	}
+	parent := walk(wall, start, func(i int, _ float64) bool { return i == end })
+	if _, ok := parent[end]; !ok {
+		return nil
+	}
+	route := shortcut(wall, parent, start, end, src)
+	if len(route) == 0 || route[len(route)-1].delta(dst).length() > .04 {
+		return nil
+	}
+	route[len(route)-1] = dst
+	for _, p := range route {
+		budget -= p.delta(src).length()
+		if budget < 0 || !clearLine(wall, src, p) {
+			return nil
+		}
+		src = p
+	}
+	return route
 }

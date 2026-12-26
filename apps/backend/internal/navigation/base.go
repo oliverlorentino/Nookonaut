@@ -98,6 +98,8 @@ type entry map[string]any
 
 type Controller struct {
 	views         []exposure
+	repeats       int
+	deadlineMS    int
 	dev           Device
 	c             Calibration
 	frame         string
@@ -138,7 +140,7 @@ func (b *Controller) tick(ctx context.Context, cmd Command) error {
 		return errors.New("unconfirmed")
 	}
 	prev, s := b.s, data.Status
-	if !s.valid(prev) || math.Abs(data.Gyro) > .5 {
+	if !s.valid(prev) || math.IsNaN(data.Gyro) || math.Abs(data.Gyro) > .5 {
 		return errors.New("bad_sample")
 	}
 	if prev.Time > 0 {
@@ -189,6 +191,9 @@ func (b *Controller) segment(ctx context.Context, distance, angle float64) error
 	if distance < 0 || distance > .14 || math.Abs(angle) > 1.55 || (distance == 0) == (angle == 0) {
 		return errors.New("bad_segment")
 	}
+	if angle != 0 && !b.canTurn() {
+		return errors.New("turn_clearance")
+	}
 	if !b.confirmed || b.s.State != "idle" {
 		return errors.New("unconfirmed")
 	}
@@ -205,6 +210,10 @@ func (b *Controller) segment(ctx context.Context, distance, angle float64) error
 	reached := false
 	for i := 0; i < 188; i++ {
 		var cmd Command
+		if b.deadlineMS != 0 && b.s.Time >= b.deadlineMS {
+			fault = errors.New("motion_deadline")
+			break
+		}
 		if i%10 == 0 {
 			b.seq++
 			cmd = Command{Version: 1, Kind: "motion.set_velocity", Device: b.s.Device, Session: b.s.Session, Generation: b.s.Generation, Lease: b.op, Operation: b.op, Seq: b.seq, Issued: b.s.Time, TTL: 200, Linear: &v, Angular: &w}
@@ -216,7 +225,7 @@ func (b *Controller) segment(ctx context.Context, distance, angle float64) error
 		if fault = b.s.veto(b.c.Limit); fault != nil {
 			break
 		}
-		if b.s.State != "moving" || b.s.Operation != b.op {
+		if b.s.State != "moving" || b.s.Operation != b.op || b.s.Generation != prev.Generation || b.s.Seq != b.seq || b.s.Lease != b.op {
 			fault = errors.New("motion_rejected")
 			if i == 0 && lateEdge(prev, b.s) {
 				fault = errUnstarted
@@ -234,8 +243,13 @@ func (b *Controller) segment(ctx context.Context, distance, angle float64) error
 	}
 	// A late encoder edge may reset the firmware's quiet timer just
 	// after its first idle report. Require consecutive quiet samples.
-	quiet := 0
-	for i := 0; i < 160 && quiet < 10; i++ {
+	quiet, required := 0, 10
+	// Casters can settle late after a turn. Allow a second firmware
+	// quiet interval before the next lease, never resend a rejected one.
+	if angle != 0 {
+		required = 20
+	}
+	for i := 0; i < 160 && quiet < required; i++ {
 		if err := b.tick(ctx, Command{}); err != nil {
 			return err
 		}
@@ -245,7 +259,7 @@ func (b *Controller) segment(ctx context.Context, distance, angle float64) error
 			quiet = 0
 		}
 	}
-	if quiet < 10 {
+	if quiet < required {
 		b.confirmed = false
 	}
 	b.trace(entry{"motor": struct {
@@ -281,8 +295,17 @@ func (b *Controller) face(ctx context.Context, h float64) error {
 	}
 	return errors.New("heading")
 }
-func (b *Controller) follow(ctx context.Context) (bool, error) {
-	for _, dst := range b.route {
+func routeClear(wall []float64, at Point, route []Point) bool {
+	for _, dst := range route {
+		if !clearLine(wall, at, dst) {
+			return false
+		}
+		at = dst
+	}
+	return true
+}
+func (b *Controller) follow(ctx context.Context, start float64) (bool, error) {
+	for k, dst := range b.route {
 		for i := 0; ; i++ {
 			if i >= 55 {
 				return false, errors.New("progress")
@@ -291,6 +314,10 @@ func (b *Controller) follow(ctx context.Context) (bool, error) {
 			dist := v.length()
 			if dist < .043 {
 				break
+			}
+			wall, _ := b.g.clearance()
+			if !routeClear(wall, b.p, b.route[k:]) {
+				return true, nil
 			}
 			if err := b.face(ctx, math.Atan2(v.Y, v.X)); err != nil {
 				return false, err
@@ -303,9 +330,12 @@ func (b *Controller) follow(ctx context.Context) (bool, error) {
 			if available < .04 {
 				return true, nil
 			}
-			step := min(.128, dist, available)
-			wall, _ := b.g.clearance()
-			if !clearLine(wall, b.p, b.p.add(polar(b.heading).mul(step))) {
+			step := min(.128, dist, available, 1.35-(b.path-start))
+			if step < .035 {
+				return true, nil
+			}
+			wall, _ = b.g.clearance()
+			if !routeClear(wall, b.p, b.route[k:]) || !clearLine(wall, b.p, b.p.add(polar(b.heading).mul(step))) {
 				return true, nil
 			}
 			if err := b.segment(ctx, step, 0); err != nil {
@@ -356,4 +386,64 @@ func (b *Controller) Preflight(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// A retry can change the path once. The selected endpoint, budget and
+// elapsed time are fixed across both attempts.
+func (b *Controller) navigate(ctx context.Context, start float64) (bool, error) {
+	dst := b.route[len(b.route)-1]
+	partial, err := b.follow(ctx, start)
+	if err != nil || !partial || !b.confirmed || b.s.veto(b.c.Limit) != nil || ctx.Err() != nil {
+		return partial, err
+	}
+	next := b.g.routeTo(b.p, dst, 1.35-(b.path-start))
+	if len(next) == 0 || len(next) == 1 && len(b.route) == 1 {
+		return true, nil
+	}
+	b.route = next
+	b.stamp()
+	b.trace(entry{"replan": next, "target": dst, "budget": 1.35 - (b.path - start), "t": b.s.Time})
+	return b.follow(ctx, start)
+}
+
+// Quiesce runs on the single owner of the lockstep transport. Cancellation
+// withdraws velocity immediately, but must not cancel the stop itself.
+func (b *Controller) Quiesce(ctx context.Context) bool {
+	if b.confirmed || (b.s.Time == 0 && b.Ready()) {
+		return true
+	}
+	if err := b.tick(ctx, Command{Kind: "motion.stop"}); err != nil {
+		b.end("stop_unconfirmed")
+		return false
+	}
+	quiet := 0
+	for i := 0; i < 160; i++ {
+		if err := b.tick(ctx, Command{}); err != nil {
+			break
+		}
+		if b.confirmed {
+			quiet++
+		} else {
+			quiet = 0
+		}
+		if quiet >= 10 {
+			b.stamp()
+			b.trace(entry{"emergency_stop": b.s})
+			return true
+		}
+	}
+	b.confirmed = false
+	b.end("stop_unconfirmed")
+	return false
+}
+
+// Do not let an old observation or an old command survive a turn boundary.
+// Only odometry and the measured grid live with the connected virtual base.
+func (b *Controller) NextTurn() {
+	b.frame = ""
+	b.offers, b.routes, b.route, b.views, b.g.visited = nil, nil, nil, nil, nil
+	b.repeats = 0
+	if b.confirmed && b.s.State == "idle" && (b.finish == "stopped" || b.finish == context.Canceled.Error()) {
+		b.finish = ""
+	}
 }

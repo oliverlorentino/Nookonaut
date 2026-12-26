@@ -64,7 +64,11 @@ while let line = readLine() {
         switch p.type {
         case "ready", "status":
             precondition(settings.permits(p) && p.memory == true && p.cloud == settings.cloud)
+            #if ATLAS
+            precondition(p.simulated == true && p.moving != nil)
+            #else
             precondition(p.simulated == true && p.moving == false)
+            #endif
         case "stop.ack":
             precondition(stop.acknowledge(p.ref) && p.moving == false)
         default:

@@ -64,7 +64,7 @@ docker compose exec -T nookd /nookd pair
 
 ## 从一句话到下一步
 
-[任务规划](plan.go)把用户原话、目标、范围、完成条件和剩余预算放进一份任务快照。[循环](agent.go)让模型每次只提一个决定。普通问答可一次结束。模型可在同一次返回中解释意图、修改后续子目标、分析新图和选工具。Go 先过滤能力，再按 [18 个工具的参数定义](agent-tools.json)校验。模型给出的未来步骤只作计划，不能排队执行。
+[任务规划](plan.go)把用户原话、目标、范围、完成条件和剩余预算放进一份任务快照。[循环](agent.go)让模型每次只提一个决定。普通问答可一次结束。模型可在同一次返回中解释意图、修改后续子目标、分析新图和选工具。Go 先过滤能力，再按 [20 个工具的参数定义](agent-tools.json)校验。模型给出的未来步骤只作计划，不能排队执行。
 
 | 举例 | 后端实际做什么 |
 | --- | --- |
@@ -77,7 +77,7 @@ docker compose exec -T nookd /nookd pair
 手机 v1 每轮 25 秒，最多 4 次模型请求、2 张有效图。模型单次请求上限 15 秒。暂停任务从创建起最多保留 120 秒，最多 20 次决定，断线和重启不恢复。普通任务与 `calls` 不落库。[控制连接](session.go)和[媒体](media.go)分开，停止不等待模型和数据库。关闭云端会取消当前请求，无法撤回已经发送的数据。`local` 模型本身也须配置为不向外部转发。
 
 - 手机可用 `observe`、`inspect_frame`、`compare_frames`、`search_memory`、`remember`、`forget`、`get_device_status`、`stop`。按情境开放。`inspect_frame` 带着检查重点复用当前图和质量指标，`compare_frames` 算采样像素变化，识别物品和文字仍由视觉模型完成。
-- 仅模拟场景开放 `get_pose`、`get_map`、`get_obstacles`、`find_frontiers`、`find_viewpoint`、`get_exploration_progress`、`navigate_to`、`return_to_origin`、`move_distance`、`rotate`。不向手机开放底盘动作。`answer`、`ask_user`、`ignore` 是本轮的结束方式。
+- 仅模拟场景按任务开放 `look_at`、`probe`、`get_pose`、`get_map`、`get_obstacles`、`find_frontiers`、`find_viewpoint`、`get_exploration_progress`、`navigate_to`、`return_to_origin`、`move_distance`、`rotate`。不向手机开放底盘动作。`answer`、`ask_user`、`ignore` 是本轮的结束方式。
 
 ## 记忆怎么开，什么会被保存
 
@@ -126,6 +126,6 @@ Linux 可用 `python3 deploy.py --watch`。脚本每五分钟拉取一次，电�
 
 ### 三维探索测试
 
-普通构建包含 `internal/navigation`。Go 依据编码器、陀螺仪和三路测距估算位姿、更新地图。模型用 rotate、move_distance 指定下一步，也可以用 get_map 请求可选路线，再显式调用 navigate_to。[行动协议](../../docs/agent-motion.md) 说明拒绝和停稳规则，`dispatch.go` 核对动作与停止回执，`atlas.go` 连接可选的本地虚拟底盘。未设置 `NOOK_BASE_SOCKET` 时不连接底盘。这个适配器仅用于本机同步测试，不能连接实车。
+普通构建包含 `internal/navigation`。Go 依据编码器、陀螺仪和三路测距估算位姿、更新地图。Atlas 默认采用 C2。模型按当前照片选择 look_at、probe 或 navigate_to，也可以用 get_map 请求其他方向或回访路线。rotate、move_distance 仅供明确的定量指令或旧策略对照。[测试手册](../../docs/c2-validation.md) 说明拒绝和停稳规则，`dispatch.go` 核对动作与停止回执，`atlas.go` 连接可选的本地虚拟底盘。未设置 `NOOK_BASE_SOCKET` 时不连接底盘。这个适配器仅用于本机同步测试，不能连接实车。
 
 [三维物理测试与复现说明](../../tools/atlas/README.md) 包含测试入口、协议和限制。[旧版二维测试](../../tools/looplab/README.md) 仍使用单独的构建标签。在线测试会向模型发送合成图像。`NOOK_MODEL_USE_ENV_PROXY=1` 启用云模型代理。`NOOK_DEEPSEEK_FAST=1` 仅在 DeepSeek 官方地址和 deepseek-flash 组合下关闭思考模式。

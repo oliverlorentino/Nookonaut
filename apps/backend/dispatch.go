@@ -221,7 +221,11 @@ func (t *task) executeTool(ctx context.Context, r *run, c call) string {
 		if t.world == nil {
 			return "未连接底盘。"
 		}
-		moving := slices.Contains([]string{"rotate", "navigate_to", "move_distance", "return_to_origin"}, c.Name)
+		moving := slices.Contains([]string{"probe", "look_at", "rotate", "navigate_to", "move_distance", "return_to_origin"}, c.Name)
+		if moving && r.in.Motion != nil && !t.legacy && (c.Name == "rotate" || c.Name == "move_distance") && !matchesPrecision(t.plan.Request, c) {
+			result(fields{"status": "denied", "reason": "different_from_user_request"})
+			break
+		}
 		var ticket motion.Record
 		if moving {
 			if base, ok := t.world.(interface{ Preflight(context.Context) error }); ok {
@@ -230,6 +234,18 @@ func (t *task) executeTool(ctx context.Context, r *run, c call) string {
 						return "测距读数无效，已停止探索。"
 					}
 					return "未确认底盘安全，未发出运动指令。"
+				}
+				// Opening after intent resolution binds even an amended task to
+				// its actual revision, without claiming a robot for a query.
+				if t.guard == nil {
+					if t.ledger == nil {
+						t.ledger = &motion.RAM{}
+					}
+					g, err := motion.Open(ctx, t.ledger, "atlas", t.plan.ID)
+					if err != nil {
+						return "无法确认动作状态。"
+					}
+					t.guard = g
 				}
 				if t.guard.Snapshot().State == motion.Unknown && t.guard.Arm(ctx, t.plan.ID, true, true) != nil {
 					return "底盘未就绪。"
@@ -241,8 +257,25 @@ func (t *task) executeTool(ctx context.Context, r *run, c call) string {
 				return "动作登记失败，保持停止。"
 			}
 			r.current.Operation = ticket.Operation
+			if r.in.Motion != nil && !t.legacy && (c.Name == "rotate" || c.Name == "move_distance") {
+				// A cancellation between first PWM and receipt may leave a
+				// partial move. Never replay a full precision instruction.
+				t.plan.ExactDone = true
+				if t.checkpoint != nil {
+					t.checkpoint(t.plan.snapshot())
+				}
+			}
+		}
+		if moving && t.atlas != nil {
+			t.atlas.moving.Store(true)
 		}
 		v := t.world.Call(ctx, c.Name, c.Args)
+		if moving && t.atlas != nil && v.Stopped {
+			t.atlas.moving.Store(false)
+		}
+		if ctx.Err() != nil {
+			return "已暂停。"
+		}
 		if moving {
 			r.current.Actual = v.Actual
 			r.current.Stopped = v.Stopped
@@ -278,8 +311,12 @@ func (t *task) executeTool(ctx context.Context, r *run, c call) string {
 			t.world.Stop()
 			return "没有确认停稳。"
 		}
-		r.moves++
-		r.action = fmt.Sprintf("A%d", r.moves)
+		if r.in.Motion != nil && (c.Name == "rotate" || c.Name == "move_distance") && !t.legacy {
+			r.exactOK = v.Status == "ok"
+		}
+
+		t.plan.ActionsUsed++
+		r.action = fmt.Sprintf("A%d", t.plan.ActionsUsed)
 		r.evidence[r.action] = true
 		result(fields{"action_id": r.action, "feedback": v})
 		r.requiredFrame = ""

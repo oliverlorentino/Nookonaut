@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -152,6 +154,7 @@ func TestTraceReplay(t *testing.T) {
 	var pos Point
 	n, plans := 0, 0
 	var optionCounts []int
+	views := map[string]Point{}
 	s := bufio.NewScanner(f)
 	for s.Scan() {
 		var e struct {
@@ -163,6 +166,9 @@ func TestTraceReplay(t *testing.T) {
 			Candidate      *Candidate
 			Route          []Point
 			Score          float64
+			Replan         []Point
+			Target         Point
+			Budget         float64
 		}
 		if err := json.Unmarshal(s.Bytes(), &e); err != nil {
 			t.Fatal(err)
@@ -183,15 +189,28 @@ func TestTraceReplay(t *testing.T) {
 			n++
 		}
 		if len(e.Event) > 0 {
+			var frame struct{ Frame int }
+			if json.Unmarshal(e.Event, &frame) != nil {
+				t.Fatal("frame")
+			}
+			views[fmt.Sprintf("F%d", frame.Frame)] = pos
 			g.visited = append(g.visited, pos)
 			// Audit all observation points, even if no get_map was requested.
 			optionCounts = append(optionCounts, len(g.options(pos)))
+		}
+		if e.Replan != nil && (len(e.Replan) == 0 || e.Budget > 1.35 || !slices.Equal(g.routeTo(pos, e.Target, e.Budget), e.Replan)) {
+			t.Fatal("replan")
 		}
 		if e.Candidate != nil {
 			if e.Known != g.known {
 				t.Fatal("cell count")
 			}
-			if !slices.ContainsFunc(g.options(pos), func(o option) bool { return slices.Equal(o.path, e.Route) && math.Abs(o.score-e.Score) < 1e-6 }) {
+			if _, id, ok := strings.Cut(e.Candidate.ID, "-R"); ok {
+				dst, exists := views[id]
+				if !exists || len(e.Route) == 0 || !slices.Equal(g.routeTo(pos, dst, 1.35), e.Route) {
+					t.Fatal("revisit")
+				}
+			} else if !slices.ContainsFunc(g.options(pos), func(o option) bool { return slices.Equal(o.path, e.Route) && math.Abs(o.score-e.Score) < 1e-6 }) {
 				t.Fatal("route mismatch", e.Candidate, e.Route)
 			}
 			plans++

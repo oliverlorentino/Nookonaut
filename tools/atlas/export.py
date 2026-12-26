@@ -70,7 +70,9 @@ def bundle(out):
             continue
         name, args = entry["execute"], entry["arguments"]
         offer = offers.get(args.get("target_id"), {})
-        if name == "rotate":
+        if name in ("probe", "look_at"):
+            title = ("直行试探 " if name == "probe" else "转向观察 ") + args["direction_id"]
+        elif name == "rotate":
             a = args["angle_deg"]
             title = ("左转 " if a > 0 else "右转 ") + f"{abs(a):g}°"
         elif name == "move_distance":

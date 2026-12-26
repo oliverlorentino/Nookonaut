@@ -25,7 +25,25 @@ const (
 
 // Plan contains no media, model output or executable action queue. Every
 // resumption must obtain fresh observations and new, validated tool arguments.
+// Check is a short-lived visual hypothesis. It cannot authorize motion or
+// satisfy a later turn's evidence requirement.
+type Check struct {
+	Revision int       `json:"revision"`
+	Frame    string    `json:"frame"`
+	Entity   string    `json:"entity"`
+	Place    string    `json:"place"`
+	Result   string    `json:"assessment"`
+	At       time.Time `json:"observed_at"`
+}
 type Plan struct {
+	Checks        []Check `json:"visual_checks,omitempty"`
+	FormatRetries int     `json:"format_retries,omitempty"`
+	ActionsUsed   int     `json:"actions_used,omitempty"`
+	Focus         string  `json:"stage_focus,omitempty"`
+	FramesUsed    int     `json:"frames_used,omitempty"`
+	ExactDone     bool    `json:"exact_done,omitempty"`
+	LastStop      string  `json:"last_confirmed_stop,omitempty"`
+
 	ID        string    `json:"id"`
 	Revision  int       `json:"revision"`
 	State     phase     `json:"state"`
@@ -51,6 +69,7 @@ func (p *Plan) snapshot() *Plan {
 	}
 	q := *p
 	q.Progress = slices.Clone(p.Progress)
+	q.Checks = slices.Clone(p.Checks)
 	q.Steps = slices.Clone(p.Steps)
 	q.Requires = slices.Clone(p.Requires)
 	return &q
@@ -97,7 +116,7 @@ func infer(s string) string {
 		return "history"
 	case has(s, "在哪", "在哪里", "放哪") && !has(s, "现在", "看看", "还在", "帮我找"):
 		return "locate"
-	case has(s, "去卧室", "去客厅", "去阳台", "返回起点", "去厕所", "去厨房", "去卫生间", "到门口", "前进", "向前走", "转向", "回到起点"):
+	case precisionName(s) != "" || has(s, "去书房", "来我这里", "来我这儿", "到我这里", "去卧室", "去客厅", "去阳台", "返回起点", "去厕所", "去厨房", "去卫生间", "到门口", "前进", "向前走", "转向", "回到起点"):
 		return "navigate"
 	case has(s, "寻找", "帮忙找", "帮我找", "找一找", "找一下", "找猫", "找钥匙", "找水杯"):
 		return "search"
@@ -132,7 +151,7 @@ func (p *Plan) classify(intent string) {
 	}
 }
 func noMotion(text string) bool {
-	return has(text, "别动", "不动", "不要动", "只看", "原地", "不许动", "不移动", "别去", "不要去", "不能去", "不用去", "别走", "不要走", "不许去")
+	return has(text, "不能进", "禁止进", "不允许进", "别穿过", "不要穿过", "仅限", "不准", "别越过", "不要越过", "不能离开", "不能出", "不要进", "别进", "不进", "不要靠近", "不许进", "只能在", "只在", "不要离开", "别离开", "不要出", "别出", "别动", "不动", "不要动", "只看", "原地", "不许动", "不移动", "别去", "不要去", "不能去", "不用去", "别走", "不要走", "不许去")
 }
 func startPlan(text string) *Plan {
 	p := &Plan{ID: uuid.NewString(), Revision: 1, Request: text, Goal: text, State: checking,

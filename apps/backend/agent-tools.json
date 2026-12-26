@@ -1,5 +1,5 @@
 {
-  "version": "0.2",
+  "version": "0.3",
   "tools": [
     {
       "name": "observe",
@@ -284,12 +284,29 @@
       "stage": "C",
       "owner": "nav",
       "effect": "read",
-      "description": "获取已知区域、连通关系和地图版本",
+      "description": "只读。可选一个过滤条件，方位角、当前图像横坐标比例（左0右1），或旧帧编号请求回访",
       "input_schema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "bearing_deg": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          },
+          "revisit_frame": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "image_x": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "maxProperties": 1
       }
     },
     {
@@ -356,11 +373,16 @@
       "stage": "C",
       "owner": "nav",
       "effect": "motion",
-      "description": "到达一个有来源的地点或候选点",
+      "description": "选择当前候选 target_id。可选 face_id 为当前 look_options 的方向编号，抵达后对准该绝对朝向",
       "input_schema": {
         "type": "object",
         "properties": {
           "target_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "face_id": {
             "type": "string",
             "minLength": 1,
             "maxLength": 80
@@ -382,6 +404,48 @@
         "type": "object",
         "properties": {},
         "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "probe",
+      "stage": "C",
+      "owner": "nav",
+      "effect": "motion",
+      "description": "沿当前车头有限试探，每段复测，仅可用 probe_options 的编号",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "direction_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "direction_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "look_at",
+      "stage": "C",
+      "owner": "nav",
+      "effect": "motion",
+      "description": "原地转向后取景，仅可用 look_options 的编号",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "direction_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "direction_id"
+        ],
         "additionalProperties": false
       }
     }

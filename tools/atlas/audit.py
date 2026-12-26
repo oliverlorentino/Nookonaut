@@ -72,14 +72,14 @@ def inspect(path):
     active = None
     used = 0
     current = None
-    targets = set()
+    targets = {}
     for e in trace:
         if "event" in e:
             current = "F" + str(e["event"]["frame"])
             targets.clear()
             active = None
         if "candidate" in e:
-            targets.add(e["candidate"]["target_id"])
+            targets[e["candidate"]["target_id"]] = e["route"][-1]
         if "execute" in e:
             assert active is None and current == e["frame"]
             while used < len(calls) and not calls[used][2].get("evidence_id") and calls[used][:2] != (e["execute"], e["arguments"]):
@@ -87,15 +87,27 @@ def inspect(path):
             assert calls[used][:2] == (e["execute"], e["arguments"])
             used += 1
             active = e["execute"]
-            if active == "navigate_to":
+            if active in ("probe", "look_at"):
+                assert e["arguments"]["direction_id"].startswith(current + ("-P" if active=="probe" else "-S"))
+                choices = [d["motion_state"]["choices"] for d in decisions
+                           if (d.get("motion_state") or {}).get("observation_id")==current and "choices" in d["motion_state"]]
+                assert any(o["direction_id"]==e["arguments"]["direction_id"]
+                           for c in choices for o in c["probe_options" if active=="probe" else "look_options"])
+            elif active == "navigate_to":
                 assert e["arguments"]["target_id"] in targets
+                destination = targets[e["arguments"]["target_id"]]
+                replanned = False
             else:
                 assert e["arguments"]["observation_id"] == current
+        if "replan" in e:
+            assert active == "navigate_to" and not replanned
+            assert e["target"] == destination == e["replan"][-1]
+            replanned = True
         if "motor" in e:
             assert active
-            if active == "move_distance":
+            if active in ("move_distance","probe"):
                 assert e["motor"]["rad"] == 0
-            if active == "rotate":
+            if active in ("rotate","look_at"):
                 assert e["motor"]["m"] == 0
     assert not any(c[2].get("evidence_id") for c in calls[used:])
     assert [e["motor"] for e in trace if "motor" in e] == r["motors"]

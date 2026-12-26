@@ -85,7 +85,7 @@ func difference(a, b frameInfo) (float64, bool) {
 // A point observation may retry quality once across the whole turn. Old or
 // blurred images are never silently substituted for the requested view.
 func (t *task) observe(ctx context.Context, r *run) bool {
-	if len(r.frames) >= t.frameLimit() || !t.phone.Camera {
+	if len(r.frames) >= t.frameLimit() || t.plan.FramesUsed >= t.frameLimit() || !t.phone.Camera {
 		return false
 	}
 	var info frameInfo
@@ -126,10 +126,24 @@ func (t *task) observe(ctx context.Context, r *run) bool {
 	info.At = time.Now().UTC()
 	info.Lens = t.phone.Lens
 	info.ID = fmt.Sprintf("F%d", len(r.frames)+1)
-	r.frames = append(r.frames, info)
-	if b, ok := t.world.(interface{ Frame(string, int) }); ok {
-		b.Frame(info.ID, len(r.frames))
+	if b, ok := t.world.(*navigation.Controller); ok {
+		t.plan.FramesUsed++
+		info.ID = fmt.Sprintf("F%d", t.plan.FramesUsed)
+		b.Frame(info.ID, t.plan.FramesUsed)
+		if prev := b.MatchedFrame(); prev != "" {
+			for _, f := range r.frames {
+				if f.ID == prev {
+					if delta, ok := difference(f, info); ok && delta > 22 && f.QualityImproved(info) {
+						b.ChangedView()
+					}
+				}
+			}
+		}
+	} else if b, ok := t.world.(interface{ Frame(string, int) }); ok {
+		b.Frame(info.ID, len(r.frames)+1)
 	}
+	r.frames = append(r.frames, info)
+
 	r.in.Frames = append(r.in.Frames, info.ID)
 	r.evidence[info.ID] = true
 	r.in.Results = append(r.in.Results, fields{"observe": info})
@@ -180,8 +194,23 @@ func (t *task) noteObservation(r *run) {
 			status = "当时看到"
 		}
 	}
+	if len(r.frames) > 0 && r.in.Motion != nil {
+		check := Check{t.plan.Revision, a.Frame, a.Entity, a.Place, status, r.frames[len(r.frames)-1].At}
+		list := t.plan.Checks
+		if n := len(list); n > 0 && list[n-1].Frame == check.Frame && list[n-1].Revision == check.Revision {
+			list[n-1] = check
+		} else {
+			list = append(list, check)
+		}
+		t.plan.Checks = list[max(0, len(list)-12):]
+	}
 	note := a.Place + "，" + status + a.Entity
 	if !slices.Contains(t.plan.Progress, note) {
 		t.mark(checking, note)
 	}
+}
+
+// Evidence quality is independent of the model's own description.
+func (f frameInfo) QualityImproved(now frameInfo) bool {
+	return !now.LowDetail && (f.LowDetail || now.Detail > 1.5*f.Detail)
 }

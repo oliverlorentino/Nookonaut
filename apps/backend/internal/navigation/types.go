@@ -1,6 +1,9 @@
 package navigation
 
 type Candidate struct {
+	Initial  float64 `json:"initial_turn_deg"`
+	X        float64 `json:"x_m"`
+	Y        float64 `json:"y_m"`
 	ID       string  `json:"target_id"`
 	Bearing  float64 `json:"relative_deg"`
 	Hint     string  `json:"hint"`

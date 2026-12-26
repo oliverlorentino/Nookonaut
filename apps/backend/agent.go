@@ -62,6 +62,8 @@ type platform interface {
 	Call(context.Context, string, json.RawMessage) navigation.Result
 }
 type task struct {
+	atlas        *atlasSession
+	legacy       bool
 	fresh        func(context.Context) bool
 	guard        *motion.Guard
 	ledger       motion.Ledger
@@ -92,6 +94,7 @@ type event struct {
 	State     phase   `json:"state"`
 }
 type run struct {
+	exactOK       bool
 	reviewID      string
 	focus         string
 	focusFrom     string
@@ -106,7 +109,6 @@ type run struct {
 	retried       bool
 	lastCall      string
 	changed       bool
-	moves         int
 	action        string
 	assessment    *assessment
 }
@@ -185,6 +187,13 @@ func (t *task) applyProposal(a *proposal, text string) bool {
 			}
 			t.plan.Question = ""
 			t.plan.Missing = ""
+			if relation == "amend" && has(text, "改找", "说的是", "换成", "改为", "不是", "改成") {
+				t.plan.Focus = ""
+				t.plan.Progress = nil
+				t.plan.Checks = nil
+				t.plan.Steps = nil
+				t.plan.Goal = text
+			}
 			if a != nil && relation == "amend" && a.Scope != "" && strings.Contains(text, a.Scope) {
 				t.plan.Scope = a.Scope
 			}
@@ -215,7 +224,7 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 			}
 		}
 		t.world.Begin(t.plan.Scope)
-		if t.guard == nil {
+		if _, atlas := t.world.(*navigation.Controller); !atlas && t.guard == nil {
 			if t.ledger == nil {
 				t.ledger = &motion.RAM{}
 			}
@@ -257,7 +266,8 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 	}
 	side := false
 	finalRetry := false
-	motionRetry := false
+	firstResponse := true
+	retryFrame := "\x00"
 	defer func() {
 		if side && t.plan != nil && t.plan.State != cancelled {
 			out = t.pause(old, out.text)
@@ -282,15 +292,24 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 			t.mark(deciding, "")
 		}
 		t.plan.Decisions++
+		if !unresolved && t.checkpoint != nil {
+			t.checkpoint(t.plan.snapshot())
+		}
 		r.in.Remaining = min(maxSteps+1-step, 21-t.plan.Decisions)
-		r.in.Plan = t.plan.snapshot()
 		r.in.Search = nil
 		if b, ok := t.world.(*navigation.Controller); ok {
 			if t.capture != nil && (t.plan.Intent == "search" || t.plan.Intent == "navigate") {
+				if has(t.plan.Request, "来我这里", "来我这儿", "到我这里", "来我身边", "跟着我", "过来找我") || t.phone.Lens == "front" {
+					t.plan.NoMotion = true
+				}
+
 				if !t.plan.NoMotion && !unresolved && b.Ready() {
 					_ = b.Preflight(ctx)
 				}
 				r.in.Motion = b.Snapshot()
+				if !t.legacy && r.requiredFrame != "" && !t.plan.NoMotion && precisionName(t.plan.Request) == "" {
+					r.in.Motion["choices"] = b.Choices(!r.lowDetail())
+				}
 				if r.requiredFrame != "" && b.Ready() && !t.plan.NoMotion {
 					r.in.Motion["spatial"] = b.Spatial()
 					if r.focus != "" {
@@ -304,7 +323,7 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 					r.in.Motion["image_quality"] = "low_detail"
 					r.in.Motion["max_forward_m"] = 0.0
 				}
-				r.in.Motion["frames_left"] = t.frameLimit() - len(r.frames)
+				r.in.Motion["frames_left"] = t.frameLimit() - t.plan.FramesUsed
 				if r.action != "" {
 					r.in.Motion["latest_action_id"] = r.action
 				}
@@ -323,6 +342,7 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 				r.in.Search.Next = append(r.in.Search.Next, t.world.Viewpoints()...)
 			}
 		}
+		r.in.Plan = t.plan.snapshot()
 		r.in.Available = t.available(r, r.in.Remaining)
 		if finalRetry {
 			r.in.Available = []string{}
@@ -346,9 +366,10 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 		missingReceipt := r.in.Motion != nil && d.Kind == "answer" && d.Answer.Outcome == "success" && r.action != "" && !slices.Contains(d.Answer.Evidence, r.action)
 		badSight := r.lowDetail() && (d.Assessment != nil && (d.Assessment.Clear || d.Assessment.Target == "found") || d.Kind == "answer" && d.Answer.Outcome == "success")
 		if !ok || !d.matchesFrame(r) || missingReceipt || badSight {
-			if r.in.Motion != nil && !motionRetry && !unresolved && !side && step > 1 && r.in.Remaining > 1 && r.requiredFrame != "" {
-				motionRetry = true
-				r.in.Results = append(r.in.Results, fields{"protocol_error": "上一轮响应无效，未执行。重新根据最新图和 available 决定。调用时可只返回 decision。assessment.target 只能是 found/empty/unknown。请重新看最新图，别沿用猜测。成功须同时引用最新帧与已有的 latest_action_id。"})
+			if r.in.Motion != nil && retryFrame != r.requiredFrame && t.plan.FormatRetries < 3 && !unresolved && !side && r.in.Remaining > 1 {
+				retryFrame = r.requiredFrame
+				t.plan.FormatRetries++
+				r.in.Results = append(r.in.Results, fields{"protocol_error": "上一轮响应无效，未执行。decision.name 填具体工具名，不填 call。重新按 available 决定。还没拍照时可先 observe。调用时可只返回 decision。assessment.target 只能是 found/empty/unknown。请重新看最新图，别沿用猜测。成功须同时引用最新帧与已有的 latest_action_id。"})
 				continue
 			}
 			// A malformed final answer cannot authorize a tool or write a
@@ -362,7 +383,7 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 			}
 			return bad()
 		}
-		if step == 1 && d.Kind == "ignore" {
+		if firstResponse && d.Kind == "ignore" {
 			return t.pause(old, "")
 		}
 		if unresolved && d.Plan != nil {
@@ -378,6 +399,17 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 				side = true
 			}
 		}
+		// A categorical sighting and an explicit identity disclaimer
+		// cannot jointly become a success or a durable observation.
+		if t.plan.Intent == "search" && d.Kind == "answer" && d.Answer.Outcome == "success" &&
+			has(d.Answer.Text, "不能确定是不是", "不能确认是不是", "还不能确定", "无法确认", "无法确定", "不确定是不是", "不能完全排除", "疑似", "看不清是不是") {
+			d.Answer.Outcome = "partial"
+			d.Answer.Text = "发现了可能的线索，但还不能确认是你要找的物品。"
+			if d.Assessment != nil {
+				d.Assessment.Clear = false
+				d.Assessment.Target = "unknown"
+			}
+		}
 		if step == 1 && unresolved && !old.live() {
 			return t.complete(failed, "原任务已过期，请重新说明目标。")
 		}
@@ -385,7 +417,8 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 			return t.complete(partial, "任务超时，已停下。")
 		}
 		prevScope := t.plan.Scope
-		if step == 1 {
+		if firstResponse {
+			firstResponse = false
 			if !t.applyProposal(d.Plan, text) {
 				return t.pause(old, "要继续刚才的任务，还是换个目标？")
 			}
@@ -409,6 +442,7 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 		// It cannot select an action, change permissions or prove success.
 		if r.in.Motion != nil && !t.plan.Private && r.requiredFrame != "" && d.Plan != nil && validText(d.Plan.Focus, 120) && !memory.Sensitive(d.Plan.Focus) && r.focus != d.Plan.Focus {
 			r.focus, r.focusFrom = d.Plan.Focus, r.requiredFrame
+			t.plan.Focus = r.focus
 		}
 		if t.world != nil && prevScope != t.plan.Scope {
 			t.world.Begin(t.plan.Scope)
@@ -485,7 +519,12 @@ func (t *task) run(ctx context.Context, text string) (out outcome) {
 			r.current.Tool = c.Name
 			r.current.State = waitingTool
 			r.current.CallID = fmt.Sprintf("%s/%d/%d", t.plan.ID, t.plan.Revision, step)
-			reason := t.executeTool(ctx, r, c)
+			toolCtx, cancelTool := context.WithDeadline(ctx, t.plan.Deadline)
+			reason := t.executeTool(toolCtx, r, c)
+			cancelTool()
+			if r.current.Stopped && r.current.Operation != "" {
+				t.plan.LastStop = fmt.Sprintf("第%d版 %s 实测路程 %.3f m 已停稳", t.plan.Revision, c.Name, r.current.Actual)
+			}
 			if t.trace != nil {
 				t.trace(r.current)
 			}
@@ -534,6 +573,12 @@ func (t *task) supported(r *run, status string, refs []string) bool {
 				return false
 			}
 		case "arrival":
+			if _, ok := t.world.(*navigation.Controller); ok {
+				if !r.exactOK || r.action == "" || !slices.Contains(refs, r.action) || r.requiredFrame == "" || !t.world.Ready() {
+					return false
+				}
+				continue
+			}
 			if t.world == nil || r.action == "" || r.requiredFrame == "" {
 				return false
 			}

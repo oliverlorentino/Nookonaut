@@ -106,7 +106,7 @@ def simulator(listener, out, placement, layout):
             robot.close()
 
 
-def phone(out, token, question, cloud=True):
+def phone(out, token, question, cloud=True, stop_event=None):
     with ExitStack() as stack:
         swift = stack.enter_context(
             sp.Popen(
@@ -130,8 +130,8 @@ def phone(out, token, question, cloud=True):
         ctl = stack.enter_context(channel("control", token, session))
         ctl.send(hello)
 
-        def read():
-            return json.loads(packet("in " + ctl.recv(timeout=0.65)))
+        def read(timeout=0.65):
+            return json.loads(packet("in " + ctl.recv(timeout=timeout)))
 
         if read()["type"] != "ready":
             raise ValueError("No ready")
@@ -140,10 +140,13 @@ def phone(out, token, question, cloud=True):
         start = time.monotonic()
         ctl.send(packet("utterance " + question))
         while time.monotonic() - start < 115:
+            if stop_event is not None and stop_event.is_set():
+                break
             try:
                 msg = read()
             except TimeoutError:
-                ctl.send(packet("heartbeat"))
+                if stop_event is None or not stop_event.is_set():
+                    ctl.send(packet("heartbeat"))
                 continue
             if msg["type"] == "capture":
                 n += 1
@@ -160,13 +163,15 @@ def phone(out, token, question, cloud=True):
                 break
         ctl.send(packet("stop"))
         while True:
-            a = read()
+            a = read(timeout=3)
             if a["type"] == "stop.ack":
                 break
         return answer, round(time.monotonic() - start, 2)
 
 
-def main(test_port=None):
+def main(test_port=None, stop_event=None):
+    if stop_event is not None and test_port is None:
+        raise ValueError("stop injection is local only")
     os.umask(0o077)
     runid = sys.argv[1] if len(sys.argv) > 1 else "trial-" + uuid.uuid4().hex[:6]
     if not runid.replace("-", "").isalnum():
@@ -205,6 +210,7 @@ def main(test_port=None):
         "NOOK_ADDR": ADDR,
         "NOOK_MODEL_MODE": "cloud",
         "NOOK_ATLAS_CONTEXT": os.getenv("ATLAS_CONTEXT", "full"),
+        "NOOK_ATLAS_POLICY": os.getenv("ATLAS_POLICY", "c2"),
         "NOOK_MODEL_URL": "https://api.deepseek.com/chat/completions",
         "NOOK_MODEL_NAME": "deepseek-flash",
         "NOOK_MODEL_KEY": os.environ["DEEPSEEK_API_KEY"] if test_port is None else "",
@@ -218,6 +224,7 @@ def main(test_port=None):
         "NOOK_PROMPT_FILE": os.getenv("ATLAS_PROMPT", str(ROOT / "apps/backend/prompts/agent.md")),
         "NOOK_HOME_ID": "atlas-" + uuid.uuid4().hex,
     }
+    env["NOOK_SIM_DATABASE_URL"] = env["NOOK_DATABASE_URL"]
     for k in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "https_proxy"):
         if k in os.environ:
             env[k] = os.environ[k]
@@ -240,15 +247,21 @@ def main(test_port=None):
                 target=simulator, args=(listener, out, placement, layout), daemon=True
             )
             worker.start()
-            answer, took = phone(out, tok, question, cloud=test_port is None)
-            worker.join(5)
+            try:
+                answer, took = phone(out, tok, question, cloud=test_port is None, stop_event=stop_event)
+            finally:
+                worker.join(5)
+            if worker.is_alive() or not (out / "physics.json").exists():
+                raise RuntimeError("incomplete physics trace")
             combine(out)
             print(answer, took, flush=True)
             state = json.loads((out / "agent.jsonl").read_text().splitlines()[-1]).get("final")
             (out / "answer.json").write_text(
                 json.dumps({"answer": answer, "seconds": took, "status": state}, ensure_ascii=False)
             )
-            if state not in ("succeeded", "partial"):
+            if stop_event is not None:
+                assert stop_event.is_set() and not answer and state != "succeeded"
+            elif state not in ("succeeded", "partial"):
                 raise RuntimeError(state)
         finally:
             server.terminate()
